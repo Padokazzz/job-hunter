@@ -10,19 +10,27 @@ function terms(text: string): Set<string> {
     .filter((term) => !stopWords.has(term)));
 }
 
-export function rankCatalog<T extends { title: string; description: string }>(resume: string, jobs: T[]) {
+export function catalogScorer(resume: string) {
   const profile = terms(resume);
-  return jobs.flatMap(({ description, ...job }) => {
+  return (job: { title: string; description: string }) => {
     const title = terms(job.title);
-    const keywords = terms(description);
+    const keywords = terms(job.description);
     for (const term of title) keywords.delete(term);
     const matchedTitle = [...title].filter((term) => profile.has(term));
     const matchedDescription = [...keywords].filter((term) => profile.has(term));
-    if (!matchedTitle.length && matchedDescription.length < 2) return [];
+    if (!matchedTitle.length && matchedDescription.length < 2) return { score: 0, terms: [] };
     const score = Math.round(
       60 * matchedTitle.length / Math.max(1, title.size) +
       40 * matchedDescription.length / Math.max(1, keywords.size),
     );
-    return [{ ...job, score: Math.max(1, score), terms: [...matchedTitle, ...matchedDescription].slice(0, 8) }];
+    return { score: Math.max(1, score), terms: [...matchedTitle, ...matchedDescription].slice(0, 8) };
+  };
+}
+
+export function rankCatalog<T extends { title: string; description: string }>(resume: string, jobs: T[]) {
+  const score = catalogScorer(resume);
+  return jobs.flatMap(({ description, ...job }) => {
+    const match = score({ title: job.title, description });
+    return match.score ? [{ ...job, ...match }] : [];
   }).sort((a, b) => b.score - a.score).slice(0, 50);
 }

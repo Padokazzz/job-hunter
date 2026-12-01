@@ -3,65 +3,33 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Job Hunter</title>
+  <title>Sua conta · Job Hunter</title>
   <link rel="stylesheet" href="/styles.css">
-  <script type="module" src="/app.js"></script>
+  <link rel="stylesheet" href="/conta.css">
+  <script type="module" src="/conta.js"></script>
 </head>
 <body>
-  <header>
-    <a href="/">Job Hunter</a>
-    <button id="logout" type="button" hidden>Sair</button>
-  </header>
-  <main>
-    <p id="feedback" role="status"></p>
-    <section id="auth" hidden>
-      <h1>Entre na sua conta</h1>
+  <main class="account-layout">
+    <section class="panel account-panel" aria-labelledby="account-title">
+      <div class="brand"><div class="logo" aria-hidden="true">J</div><span>Job Hunter</span></div>
+      <h1 id="account-title">Entre na sua conta</h1>
+      <p id="auth-feedback" role="status"></p>
       <form id="credentials">
-        <label>E-mail <input name="email" type="email" autocomplete="username" required maxlength="254"></label>
-        <label>Senha <input name="password" type="password" autocomplete="current-password" required minlength="15" maxlength="256"></label>
-        <p class="muted">Use pelo menos 15 caracteres.</p>
-        <div class="actions">
-          <button type="submit" value="login">Entrar</button>
-          <button type="submit" value="register" class="secondary">Criar conta</button>
-          <button id="resend" type="submit" value="resend" class="secondary" hidden>Reenviar link</button>
+        <label for="email">E-mail</label>
+        <input id="email" name="email" type="email" autocomplete="username" required maxlength="254">
+        <label for="password">Senha</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required minlength="8" maxlength="128">
+        <div id="confirmation-field" hidden>
+          <label for="confirmation">Confirme sua senha</label>
+          <input id="confirmation" name="confirmation" type="password" autocomplete="new-password" minlength="8" maxlength="128" disabled>
+          <p class="muted">Use pelo menos 8 caracteres.</p>
         </div>
+        <button id="submit" class="account-button" type="submit">Entrar</button>
+        <button id="resend" class="account-button secondary" type="submit" value="resend" hidden>Reenviar link de confirmação</button>
       </form>
+      <a id="google" class="account-button secondary" href="/api/auth/google" hidden>Continuar com Google</a>
+      <p class="account-switch"><span id="switch-label">Ainda não tem conta?</span> <a id="switch-link" href="/cadastro">Criar conta</a></p>
     </section>
-    <div id="workspace" hidden>
-      <h1>Minhas oportunidades</h1>
-      <p id="account" class="muted"></p>
-      <section>
-        <h2>Meu currículo</h2>
-        <p id="resume-name"></p>
-        <form id="upload">
-          <label>Currículo em PDF <input name="resume" type="file" accept=".pdf,application/pdf" required></label>
-          <p class="muted">Até 5 MB, com texto selecionável.</p>
-          <button type="submit">Salvar currículo</button>
-        </form>
-        <div id="resume-actions" class="actions" hidden>
-          <a href="/api/resume/export" class="button secondary">Exportar PDF</a>
-          <button id="remove" type="button" class="secondary">Remover PDF</button>
-        </div>
-      </section>
-      <section>
-        <div class="section-heading">
-          <h2>Vagas compatíveis</h2>
-          <button id="collect" type="button" class="secondary">Coletar vagas agora</button>
-        </div>
-        <p id="collection-status" class="muted" role="status"></p>
-        <p id="catalog-status" class="muted"></p>
-        <ul id="jobs"></ul>
-      </section>
-      <section>
-        <h2>Vagas aplicadas</h2>
-        <p id="applied-status" class="muted" role="status"></p>
-        <ul id="applied-jobs"></ul>
-        <div id="applied-pages" class="actions" hidden>
-          <button id="applied-prev" class="secondary" type="button">Anterior</button>
-          <button id="applied-next" class="secondary" type="button">Próxima</button>
-        </div>
-      </section>
-    </div>
   </main>
 </body>
 </html>

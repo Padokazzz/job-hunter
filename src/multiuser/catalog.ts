@@ -4,7 +4,7 @@ import { prisma } from "../shared/db.js";
 import { fetchJobicyStatuses, JobicySource } from "../sources/jobicy.js";
 import { parseGupyJob } from "../sources/gupy.js";
 import { callGupyTool } from "../mcp/gupy-mcp-client.js";
-import type { RawJob } from "../jobs/normalize.js";
+import { normalize, type RawJob } from "../jobs/normalize.js";
 
 async function collectGupy(term: string, signal: AbortSignal) {
   const response = await callGupyTool("search_jobs", { term, limit: 50, sortBy: "relevance" }, signal) as
@@ -21,9 +21,13 @@ async function saveCatalog(jobs: RawJob[], lastSeenAt: Date) {
     if (!url || url.protocol !== "https:" || url.username || url.password || url.href.length > 2048) continue;
     url.hash = "";
     const id = createHash("sha256").update(`${job.source}:${job.externalId}`).digest("hex");
+    const normalized = normalize(job);
+    const { workModel, seniority, english, technologies, salaryMin, salaryMax, currency } = normalized;
     records.set(id, {
       id, source: job.source, url: url.href, lastSeenAt,
       sourcePostingId: job.sourcePostingId, expiresAt: job.expiresAt,
+      metadata: { workModel, seniority, english, technologies, salaryMin, salaryMax, currency,
+        publishedAt: normalized.publishedAt && Number.isFinite(normalized.publishedAt.getTime()) ? normalized.publishedAt.toISOString() : null },
       title: job.title.slice(0, 300).replace(/\0/g, ""),
       company: job.company.slice(0, 300).replace(/\0/g, ""),
       location: typeof job.location === "string" ? job.location.slice(0, 300).replace(/\0/g, "") : "",
@@ -78,6 +82,7 @@ async function collect() {
   ];
   const lastSeenAt = new Date();
   let successful = 0;
+  const results: { id: string; status: string; jobsFound: number }[] = [];
   for (const source of sources) {
     if (signal.aborted) break;
     try {
@@ -86,7 +91,9 @@ async function collect() {
       const count = await saveCatalog(jobs, lastSeenAt);
       console.log(`[catálogo] ${source.name}: ${count} vagas atualizadas.`);
       successful++;
+      results.push({ id: source.name === "Jobicy" ? "jobicy" : "gupy", status: "OK", jobsFound: count });
     } catch (error) {
+      results.push({ id: source.name === "Jobicy" ? "jobicy" : "gupy", status: "ERROR", jobsFound: 0 });
       console.error(`[catálogo] ${source.name}: falha na coleta.`, error instanceof Error ? error.name : "");
     }
   }
@@ -97,6 +104,8 @@ async function collect() {
   await prisma.catalogJob.deleteMany({
     where: { lastSeenAt: { lt: catalogRecentSince(lastSeenAt) }, applications: { none: {} } },
   });
+  await prisma.catalogRun.create({ data: { sources: results } });
+  await prisma.catalogRun.deleteMany({ where: { finishedAt: { lt: new Date(lastSeenAt.getTime() - 30 * 86400_000) } } });
   if (!successful) return "FAILED";
   return successful === sources.length && statusSynced ? "SUCCESS" : "PARTIAL";
 }

@@ -621,3 +621,6 @@ thead th[data-sort] { cursor: pointer; }
 @media (max-width: 400px) {
   #nav .nav-secondary { font-size: .6875rem; }
 }
+
+.toolbar-action { white-space: nowrap; min-height: 34px; padding: 0.35rem 0.65rem; }
+#collection-progress { margin: 0.25rem 0 0.75rem; }
