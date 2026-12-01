@@ -7,7 +7,7 @@ import { prisma } from "../shared/db.js";
 import { Worker } from "node:worker_threads";
 import { checkPassword, hashPassword, hashToken, newToken, sessionLifetime } from "./auth.js";
 import { rankCatalog } from "./match.js";
-import { collectionStatus, startCollection } from "./catalog.js";
+import { catalogRecentSince, collectionStatus, startCollection } from "./catalog.js";
 import { authRequest, managedAuth } from "./managed-auth.js";
 import { encryptResumes, seal, unseal } from "./resume-encryption.js";
 
@@ -273,14 +273,64 @@ await app.register(async (privateApi) => {
     return reply.code(completion || state.status === "RUNNING" ? 202 : 200).send(state);
   });
 
+  privateApi.get("/applications", async (req) => {
+    const query = req.query as { page?: string };
+    const page = Number(query.page ?? 1);
+    if (!Number.isSafeInteger(page) || page < 1 || page > 1000) {
+      return { applications: [], hasMore: false };
+    }
+    const pageSize = 50;
+    const applications = await prisma.catalogApplication.findMany({
+      where: { accountId: req.accountId },
+      orderBy: [{ appliedAt: "desc" }, { jobId: "asc" }],
+      skip: (page - 1) * pageSize,
+      take: pageSize + 1,
+      select: {
+        appliedAt: true,
+        job: { select: { id: true, title: true, company: true, location: true, url: true, source: true, expiresAt: true, closedAt: true } },
+      },
+    });
+    return { applications: applications.slice(0, pageSize), hasMore: applications.length > pageSize };
+  });
+
+  privateApi.put<{ Params: { id: string } }>("/applications/:id", async (req, reply) => {
+    const jobId = req.params.id;
+    if (!/^[\w-]{1,64}$/.test(jobId)) return reply.code(404).send({ error: "Vaga não encontrada." });
+    const accountId = req.accountId;
+    try {
+      await prisma.catalogApplication.createMany({
+        data: [{ accountId, jobId }],
+        skipDuplicates: true,
+      });
+    } catch (error) {
+      if ((error as { code?: string }).code === "P2003") {
+        return reply.code(404).send({ error: "Vaga não encontrada." });
+      }
+      throw error;
+    }
+    return { ok: true };
+  });
+
+  privateApi.delete<{ Params: { id: string } }>("/applications/:id", async (req) => {
+    await prisma.catalogApplication.deleteMany({ where: { accountId: req.accountId, jobId: req.params.id } });
+    return { ok: true };
+  });
+
   privateApi.get("/jobs", async (req, reply) => {
     if (rankingInFlight >= 4) return reply.code(429).send({ error: "Busca ocupada. Tente novamente em instantes." });
     rankingInFlight++;
     try {
       const resume = await prisma.accountResume.findUnique({ where: { accountId: req.accountId }, select: { text: true, encrypted: true } });
       if (!resume) return { jobs: [], catalogSize: 0 };
+      const now = new Date();
       const jobs = await prisma.catalogJob.findMany({
-        where: { lastSeenAt: { gte: new Date(Date.now() - 7 * 86400_000) } },
+        where: {
+          lastSeenAt: { gte: catalogRecentSince(now) },
+          closedAt: null,
+          OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+          applications: { none: { accountId: req.accountId } },
+        },
+        select: { id: true, source: true, title: true, company: true, location: true, url: true, description: true, expiresAt: true },
         orderBy: [{ lastSeenAt: "desc" }, { id: "asc" }], take: 1500,
       });
       const text = resume.encrypted ? unseal(Buffer.from(resume.text, "base64"), `${req.accountId}:text`).toString() : resume.text;

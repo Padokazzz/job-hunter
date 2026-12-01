@@ -1,7 +1,7 @@
 import "../shared/env.js";
 import { createHash } from "node:crypto";
 import { prisma } from "../shared/db.js";
-import { JobicySource } from "../sources/jobicy.js";
+import { fetchJobicyStatuses, JobicySource } from "../sources/jobicy.js";
 import { parseGupyJob } from "../sources/gupy.js";
 import { callGupyTool } from "../mcp/gupy-mcp-client.js";
 import type { RawJob } from "../jobs/normalize.js";
@@ -14,7 +14,7 @@ async function collectGupy(term: string, signal: AbortSignal) {
 }
 
 async function saveCatalog(jobs: RawJob[], lastSeenAt: Date) {
-  const records = new Map();
+  const records = new Map<string, import("@prisma/client").Prisma.CatalogJobCreateManyInput>();
   for (const job of jobs) {
     if (typeof job.title !== "string" || typeof job.description !== "string" || typeof job.company !== "string") continue;
     const url = URL.canParse(job.url) ? new URL(job.url) : null;
@@ -23,6 +23,7 @@ async function saveCatalog(jobs: RawJob[], lastSeenAt: Date) {
     const id = createHash("sha256").update(`${job.source}:${job.externalId}`).digest("hex");
     records.set(id, {
       id, source: job.source, url: url.href, lastSeenAt,
+      sourcePostingId: job.sourcePostingId, expiresAt: job.expiresAt,
       title: job.title.slice(0, 300).replace(/\0/g, ""),
       company: job.company.slice(0, 300).replace(/\0/g, ""),
       location: typeof job.location === "string" ? job.location.slice(0, 300).replace(/\0/g, "") : "",
@@ -36,6 +37,33 @@ async function saveCatalog(jobs: RawJob[], lastSeenAt: Date) {
     })));
   }
   return rows.length;
+}
+
+export const catalogRecentSince = (now: Date) => new Date(now.getTime() - 7 * 86400_000);
+
+async function syncJobicyStatus(signal: AbortSignal, now: Date) {
+  const pending = await prisma.catalogJob.findMany({
+    where: {
+      source: "jobicy", sourcePostingId: { not: null },
+      AND: [
+        { OR: [{ lastSeenAt: { gte: catalogRecentSince(now) } }, { closedAt: null, applications: { some: {} } }] },
+        { OR: [{ statusCheckedAt: null }, { statusCheckedAt: { lte: new Date(now.getTime() - 60 * 60_000) } }] },
+      ],
+    },
+    orderBy: [{ statusCheckedAt: { sort: "asc", nulls: "first" } }, { id: "asc" }],
+    select: { id: true, sourcePostingId: true, closedAt: true },
+    take: 500,
+  });
+  for (let i = 0; i < pending.length; i += 100) {
+    const batch = pending.slice(i, i + 100);
+    const ids = batch.flatMap((job) => job.sourcePostingId ? [job.sourcePostingId] : []);
+    const statuses = await fetchJobicyStatuses(ids, signal);
+    await prisma.$transaction(batch.map((job) => {
+      const status = statuses.get(job.sourcePostingId ?? "");
+      const closedAt = status === "closed" ? job.closedAt ?? now : status === "active" ? null : job.closedAt;
+      return prisma.catalogJob.update({ where: { id: job.id }, data: { statusCheckedAt: now, closedAt } });
+    }));
+  }
 }
 
 const cooldownMs = 5 * 60_000;
@@ -62,9 +90,15 @@ async function collect() {
       console.error(`[catálogo] ${source.name}: falha na coleta.`, error instanceof Error ? error.name : "");
     }
   }
-  await prisma.catalogJob.deleteMany({ where: { lastSeenAt: { lt: new Date(Date.now() - 7 * 86400_000) } } });
+  const statusSynced = await syncJobicyStatus(signal, lastSeenAt).then(() => true).catch(() => {
+    console.error("[catálogo] Não foi possível atualizar a disponibilidade do Jobicy.");
+    return false;
+  });
+  await prisma.catalogJob.deleteMany({
+    where: { lastSeenAt: { lt: catalogRecentSince(lastSeenAt) }, applications: { none: {} } },
+  });
   if (!successful) return "FAILED";
-  return successful === sources.length ? "SUCCESS" : "PARTIAL";
+  return successful === sources.length && statusSynced ? "SUCCESS" : "PARTIAL";
 }
 
 const collectionId = 1;

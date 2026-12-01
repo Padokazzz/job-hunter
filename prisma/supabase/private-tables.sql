@@ -2,5 +2,6 @@ BEGIN;
 ALTER TABLE public."Account" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public."AccountSession" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public."AccountResume" ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON public."Account", public."AccountSession", public."AccountResume" FROM PUBLIC, anon, authenticated;
+ALTER TABLE public."CatalogApplication" ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public."Account", public."AccountSession", public."AccountResume", public."CatalogApplication" FROM PUBLIC, anon, authenticated;
 COMMIT;

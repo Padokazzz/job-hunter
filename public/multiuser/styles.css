@@ -19,12 +19,14 @@ button:disabled { opacity: 0.65; cursor: wait; }
 #resume-actions { margin-top: 0.85rem; }
 #feedback { color: #733124; }
 #feedback:empty { display: none; }
-#jobs { list-style: none; padding: 0; margin-bottom: 0; }
-#jobs li { border-top: 1px solid #d8e2dd; padding: 0.9rem 0; }
-#jobs p { margin: 0.3rem 0 0; }
-#jobs a { font-weight: 700; color: #165942; }
+#jobs, #applied-jobs { list-style: none; padding: 0; margin-bottom: 0; }
+#jobs li, #applied-jobs li { border-top: 1px solid #d8e2dd; padding: 0.9rem 0; }
+#jobs p, #applied-jobs p { margin: 0.3rem 0 0; }
+#jobs a, #applied-jobs a { font-weight: 700; color: #165942; }
 .muted { color: #4c635b; }
 
 .section-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1rem; }
 .section-heading h2 { margin: 0; }
 #collection-status:empty { display: none; }
+
+#jobs li button, #applied-jobs li button, #applied-pages { margin-top: 0.65rem; }

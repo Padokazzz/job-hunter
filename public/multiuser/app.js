@@ -13,6 +13,8 @@ async function api(path, options) {
 let generation = 0;
 let collectionView = 0;
 let monitoringCollection = false;
+let appliedPage = 1;
+let appliedGeneration = 0;
 function showAccount(email) {
   generation++;
   collectionView++;
@@ -24,6 +26,11 @@ function showAccount(email) {
   byId("logout").hidden = !email;
   byId("account").textContent = email || "";
   byId("jobs").replaceChildren();
+  appliedPage = 1;
+  appliedGeneration++;
+  byId("applied-jobs").replaceChildren();
+  byId("applied-status").textContent = "";
+  byId("applied-pages").hidden = true;
   byId("resume-name").textContent = "";
   byId("resume-actions").hidden = true;
   byId("catalog-status").textContent = "";
@@ -31,7 +38,7 @@ function showAccount(email) {
 
 async function refresh() {
   const version = ++generation;
-  const { resume } = await api("/resume");
+  const [{ resume }] = await Promise.all([api("/resume"), refreshApplications()]);
   if (version !== generation) return;
   byId("resume-name").textContent = resume ? resume.name : "Nenhum currículo salvo.";
   byId("resume-actions").hidden = !resume;
@@ -43,24 +50,82 @@ async function refresh() {
   byId("catalog-status").textContent = jobs.length ? "Ordenadas por afinidade de termos com o seu currículo."
     : catalogSize ? "Nenhuma vaga compatível encontrada no catálogo atual." : "O catálogo ainda está sem vagas recentes.";
   for (const job of jobs) {
-    const url = new URL(job.url);
-    if (url.protocol !== "https:") continue;
-    const li = document.createElement("li");
+    const li = jobItem(job);
+    const terms = document.createElement("p");
+    terms.className = "muted";
+    terms.textContent = `Termos em comum · ${job.terms.join(", ")}`;
+    li.append(terms, applicationButton(job.id, false));
+    byId("jobs").append(li);
+  }
+}
+
+const dateFormat = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short" });
+
+function jobItem(job) {
+  const li = document.createElement("li");
+  const url = new URL(job.url);
+  if (url.protocol === "https:") {
     const link = document.createElement("a");
     link.href = url.href;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
     link.textContent = job.title;
-    const meta = document.createElement("p");
-    const source = { gupy: "Gupy", jobicy: "Jobicy" }[job.source] ?? job.source;
-    meta.textContent = [job.company, job.location, source, `Afinidade ${job.score}/100`].filter(Boolean).join(" · ");
-    const terms = document.createElement("p");
-    terms.className = "muted";
-    terms.textContent = `Termos em comum · ${job.terms.join(", ")}`;
-    li.append(link, meta, terms);
-    byId("jobs").append(li);
+    li.append(link);
+  } else {
+    li.textContent = job.title;
   }
+  const source = { gupy: "Gupy", jobicy: "Jobicy" }[job.source] ?? job.source;
+  const meta = document.createElement("p");
+  const deadline = job.expiresAt && new Date(job.expiresAt);
+  const availability = deadline && deadline <= new Date() ? "Prazo expirado"
+    : job.closedAt ? "Vaga encerrada"
+    : deadline ? `Inscrições até ${dateFormat.format(deadline)}` : "";
+  meta.textContent = [job.company, job.location, source, job.score && `Afinidade ${job.score}/100`, availability].filter(Boolean).join(" · ");
+  li.append(meta);
+  return li;
 }
+
+async function refreshApplications(page = appliedPage) {
+  const version = ++appliedGeneration;
+  const { applications, hasMore } = await api(`/applications?page=${page}`);
+  if (version !== appliedGeneration) return;
+  if (page > 1 && !applications.length) {
+    await refreshApplications(page - 1);
+    return;
+  }
+  appliedPage = page;
+  byId("applied-status").textContent = applications.length ? "" : "Nenhuma candidatura registrada.";
+  byId("applied-prev").disabled = page <= 1;
+  byId("applied-next").disabled = !hasMore;
+  byId("applied-pages").hidden = page <= 1 && !hasMore;
+  byId("applied-jobs").replaceChildren(...applications.map(({ job, appliedAt }) => {
+    const li = jobItem(job);
+    const date = document.createElement("p");
+    date.textContent = `Candidatura registrada em ${dateFormat.format(new Date(appliedAt))}`;
+    li.append(date, applicationButton(job.id, true));
+    return li;
+  }));
+}
+
+function applicationButton(id, applied) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "secondary";
+  button.textContent = applied ? "Remover do histórico" : "Marcar como aplicada";
+  button.addEventListener("click", () => {
+    const view = collectionView;
+    void perform(async () => {
+      await api(`/applications/${encodeURIComponent(id)}`, { method: applied ? "DELETE" : "PUT" });
+      if (view !== collectionView) return;
+      if (!applied) appliedPage = 1;
+      await refresh();
+    }, [button]);
+  });
+  return button;
+}
+
+byId("applied-prev").addEventListener("click", () => void perform(() => refreshApplications(appliedPage - 1)));
+byId("applied-next").addEventListener("click", () => void perform(() => refreshApplications(appliedPage + 1)));
 
 async function monitorCollection(initialState, view) {
   if (view !== collectionView || monitoringCollection) return;

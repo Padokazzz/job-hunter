@@ -1,10 +1,11 @@
+import { parseDeadline } from "../jobs/deadline.js";
 import type { RawJob } from "../jobs/normalize.js";
 import type { SourceAdapter } from "./types.js";
 import { logger } from "../shared/logger.js";
 
 // Jobicy: API publica de vagas 100% remotas (jobicy.com/api/v2/remote-jobs).
 // Sem auth. O filtro global tech+remoto e aplicado a posteriori.
-const API = "https://jobicy.com/api/v2/remote-jobs?count=100";
+const API = "https://jobicy.com/api/jobs?count=100";
 
 function stripHtml(s: string): string {
   return s.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
@@ -23,6 +24,8 @@ export function parseJobicyJob(j: Record<string, unknown>): RawJob | null {
   return {
     source: "jobicy",
     externalId: url,
+    sourcePostingId: typeof j.id === "number" && Number.isSafeInteger(j.id) && j.id > 0 ? String(j.id) : undefined,
+    expiresAt: j.expiryDate === null ? null : parseDeadline(j.expiryDate) ?? undefined,
     url,
     company,
     title,
@@ -35,6 +38,16 @@ export function parseJobicyJob(j: Record<string, unknown>): RawJob | null {
     currency: "USD",
     publishedAt: null,
   };
+}
+
+export async function fetchJobicyStatuses(ids: string[], signal: AbortSignal) {
+  const query = new URL("https://jobicy.com/api/jobs/status");
+  query.searchParams.set("ids", ids.join(","));
+  const response = await fetch(query, { signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]) });
+  if (!response.ok) throw new Error(`Jobicy status HTTP ${response.status}`);
+  const result = await response.json() as { jobs?: { id: number; status: string }[] };
+  if (!Array.isArray(result.jobs)) throw new Error("Resposta de status inválida do Jobicy.");
+  return new Map(result.jobs.map(({ id, status }) => [String(id), status]));
 }
 
 export class JobicySource implements SourceAdapter {

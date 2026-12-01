@@ -1,3 +1,4 @@
+import { parseDeadline } from "../jobs/deadline.js";
 import type { RawJob } from "../jobs/normalize.js";
 import type { SourceAdapter } from "./types.js";
 import { callGupyTool } from "../mcp/gupy-mcp-client.js";
@@ -44,6 +45,7 @@ export function parseGupyJob(job: Record<string, any>): RawJob | null {
   return {
     source: "gupy",
     externalId: id,
+    expiresAt: job.applicationDeadline === null ? null : parseDeadline(job.applicationDeadline, "-03:00") ?? undefined,
     url,
     company,
     title: job.name,
