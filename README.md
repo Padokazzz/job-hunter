@@ -141,49 +141,27 @@ A opção `AUTO_PREPARE`, quando habilitada, pode preparar materiais para vagas 
 
 O projeto não tem como objetivo contornar CAPTCHA, autenticação multifator ou mecanismos anti-bot.
 
+## Painel multiusuário
+
+Cada pessoa cria uma conta com e-mail e senha, envia um PDF com texto selecionável de até 5 MB e pode substituir, exportar ou excluir o arquivo pela interface. A exportação baixa o PDF original. O painel extrai texto das primeiras 20 páginas e ordena até 50 recomendações por coincidência de termos com títulos e descrições. A pontuação é uma estimativa textual e depende dos idiomas e das vagas disponíveis nas fontes.
+
+O catálogo atualiza a cada seis horas no Docker. No painel, **Coletar vagas agora** solicita uma atualização manual. Salvar um currículo recalcula as recomendações com o catálogo disponível e solicita uma coleta em segundo plano. O catálogo compartilhado executa uma coleta por vez, com intervalo mínimo de cinco minutos entre inícios. Quando a coleta termina, o painel atualiza as recomendações. O Jobicy oferece vagas remotas de várias áreas. Para habilitar buscas adicionais na Gupy, configure `CATALOG_GUPY_TERMS` com os termos públicos usados pelo coletor. Os currículos e os dados da conta ficam no PostgreSQL e o ranking roda localmente.
+
+O bot e o painel individuais continuam disponíveis com `npm run run` e `npm run dashboard:legacy`, respectivamente. O painel individual deve ser usado apenas em loopback. Contas novas começam sem dados. Quem já usava o painel individual pode enviar seu PDF para a nova conta.
+
 ## Executar com Docker
 
-### Pré-requisitos
-
-- Docker.
-- Docker Compose.
-
-Clone o repositório e configure o ambiente:
-
-```bash
-git clone https://github.com/Padokazzz/job-hunter.git
-cd job-hunter
-cp .env.example .env
-```
-
-Edite o arquivo `.env` com suas configurações. Defina uma senha forte para o PostgreSQL e informe os dados de candidato exigidos pelo fluxo de preparação de candidaturas.
-
-Inicie o painel, o PostgreSQL e o coletor:
+Copie `.env.example` para `.env` e defina `POSTGRES_PASSWORD`. Execute:
 
 ```bash
 docker compose up --build -d
 ```
 
-O [painel local](http://localhost:3000) fica disponível na porta 3000 por padrão. A API usa a mesma porta, em rotas como [estatísticas](http://localhost:3000/api/stats).
+Abra [o painel local](http://localhost:3000). Veja os logs com `docker compose logs -f dashboard scheduler`. Para executar uma atualização manual, use `docker compose --profile run-bot run --rm bot`.
 
-Para acompanhar os logs:
+Para expor o painel, use um proxy HTTPS com `PUBLIC_ORIGIN` igual à origem pública e preserve o cabeçalho `Host`. Mantenha a porta interna em loopback, aplique limites de requisição por cliente no proxy e configure backup com acesso restrito, incluindo os PDFs. O limite de login da aplicação é local ao processo e usa o endereço da conexão. Atrás de proxy, clientes podem compartilhar esse limite.
 
-```bash
-docker compose logs -f dashboard
-docker compose logs -f scheduler
-```
-
-Para executar uma coleta manual pelo serviço configurado:
-
-```bash
-docker compose --profile run-bot run --rm bot
-```
-
-Para encerrar:
-
-```bash
-docker compose down
-```
+Ao usar Supabase, desabilite a Data API para este banco dedicado ou restrinja o acesso às tabelas antes de executar `npm run db:push`. A conexão Prisma deve usar um papel de servidor e suas credenciais devem ficar no backend. Para instalações existentes, mantenha um backup antes de aplicar mudanças de schema.
 
 ## Configuração
 
@@ -210,7 +188,9 @@ Com Node.js instalado, os comandos disponíveis incluem:
 | Comando | Descrição |
 | --- | --- |
 | `npm run dev` | Executa o processo de coleta. |
-| `npm run dashboard` | Inicia o dashboard. |
+| `npm run dashboard` | Inicia o painel multiusuário. |
+| `npm run dashboard:legacy` | Inicia o painel individual em loopback. |
+| `npm run collect:catalog` | Atualiza o catálogo multiusuário. |
 | `npm test` | Executa os testes. |
 | `npm run db:push` | Aplica o schema ao banco. |
 | `npm run db:generate` | Gera o cliente Prisma. |
@@ -273,3 +253,15 @@ Antes de utilizar um banco externo, revise as instruções e o schema apropriado
 ## Licença
 
 MIT
+
+## Piloto gratuito com Render e Supabase
+
+1. Crie um projeto **Free dedicado** no Supabase. Desabilite a **Data API** nas configurações do projeto antes de criar as tabelas. Em **Connect**, copie a URI do **Session pooler** e configure-a em `DATABASE_URL` com `sslmode=require&sslaccept=strict`. Use o usuário proprietário do schema para esse piloto. No terminal local, com a URI no ambiente, rode `npm run db:push`. No SQL Editor execute [private-tables.sql](prisma/supabase/private-tables.sql) para habilitar RLS e revogar os acessos públicos às tabelas privadas.
+2. Em **Authentication → Providers → Email**, habilite cadastro e **Confirm email**. O remetente padrão do Supabase só entrega para membros do projeto. Configure um SMTP transacional próprio em **Authentication → SMTP Settings**. Você pode usar uma cota gratuita de um provedor com domínio já verificado ou, em um piloto de baixo volume, testar uma conta Gmail dedicada e elegível com verificação em duas etapas e senha de app (`smtp.gmail.com:587`; nunca a senha principal). O SMTP fica no Supabase. Use o template **Confirm signup** com um código, por exemplo `<p>Seu código do Job Hunter é <strong>{{ .Token }}</strong>.</p>`. Desative o rastreamento de e-mails transacionais nesse fluxo, quando disponível.
+3. No Render, crie um **Blueprint** a partir do repositório e selecione `feature/multiusuario`. O manifesto cria somente o serviço web **Free**. Informe `DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` e `RESUME_ENCRYPTION_KEY`. Gere a última com `openssl rand -hex 32`, guarde-a em um cofre separado e mantenha uma cópia recuperável. O Render fornece o domínio HTTPS e a porta. Mantenha os segredos fora do Git e das conversas.
+4. Configure o domínio HTTPS do Render como **Site URL** no Supabase. Confirme que o cadastro bloqueia o acesso antes da confirmação e que o código chega a um endereço fora da equipe. Teste upload, exportação e exclusão com duas contas.
+5. Faça backups do banco com acesso restrito e teste a restauração. O Free do Supabase não inclui backups automáticos para o operador. O PDF, o nome do arquivo e o texto extraído são criptografados pelo aplicativo; preserve a chave para restaurar os currículos. O e-mail continua armazenado para identificação da conta. Configure MFA nos painéis administrativos.
+
+O ambiente gratuito pode entrar em espera por inatividade, e o espaço do banco e o volume de e-mails são limitados. Nesse deploy a coleta ocorre por upload ou pelo botão do site. O agendamento periódico continua disponível pelo Docker. A confirmação da conta usa e-mail. A modalidade SMS requer um provedor separado e pode gerar cobrança.
+
+O painel público exige o provedor de identidade e uma chave de criptografia. Para migrar contas criadas anteriormente em modo local, confirme os novos cadastros e reenvie os PDFs. O piloto usa um banco novo; contas locais antigas e seus currículos precisam de uma migração planejada caso se deseje reaproveitá-los.

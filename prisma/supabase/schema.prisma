@@ -127,3 +127,48 @@ model Resume {
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 }
+model Account {
+  id           String           @id @default(cuid())
+  email        String           @unique
+  passwordHash String?
+  sessions     AccountSession[]
+  resume       AccountResume?
+}
+
+model AccountSession {
+  tokenHash String   @id
+  accountId String
+  account   Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+
+  @@index([expiresAt])
+}
+
+model AccountResume {
+  accountId String   @id
+  account   Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  name      String
+  pdf       Bytes
+  encrypted Boolean  @default(false)
+  text      String
+  updatedAt DateTime @updatedAt
+}
+
+model CatalogJob {
+  id          String   @id
+  source      String
+  title       String
+  company     String
+  location    String
+  url         String
+  description String
+  lastSeenAt  DateTime
+
+  @@index([lastSeenAt])
+}
+model CatalogCollection {
+  id         Int       @id
+  status     String
+  leaseUntil DateTime
+  retryAfter DateTime
+}

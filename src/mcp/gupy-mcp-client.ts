@@ -9,9 +9,11 @@ interface McpResponse {
   error?: unknown;
 }
 
-async function post(body: unknown): Promise<unknown> {
+async function post(body: unknown, signal?: AbortSignal): Promise<unknown> {
+  const timeout = AbortSignal.timeout(15_000);
   const res = await fetch(MCP_URL, {
     method: "POST",
+    signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
     headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
     body: JSON.stringify(body),
   });
@@ -38,20 +40,20 @@ async function post(body: unknown): Promise<unknown> {
 
 // Executa um toolkit do MCP Gupy e retorna o conteudo ja parseado (JSON).
 // Faz initialize + initialized + tools/call numa unica sessao efemera.
-export async function callGupyTool(tool: string, args: Record<string, unknown>): Promise<unknown | null> {
+export async function callGupyTool(tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown | null> {
   await post({
     jsonrpc: "2.0",
     id: 1,
     method: "initialize",
     params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "job-hunter", version: "0.1" } },
-  });
-  await post({ jsonrpc: "2.0", method: "notifications/initialized" });
+  }, signal);
+  await post({ jsonrpc: "2.0", method: "notifications/initialized" }, signal);
   const r = (await post({
     jsonrpc: "2.0",
     id: 2,
     method: "tools/call",
     params: { name: tool, arguments: args },
-  })) as McpResponse | null;
+  }, signal)) as McpResponse | null;
   const text = r?.result?.content?.[0]?.text;
   if (!text) return null;
   try {

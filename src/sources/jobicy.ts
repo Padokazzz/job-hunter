@@ -43,10 +43,14 @@ export class JobicySource implements SourceAdapter {
   readonly enabled = true;
   note = "API publica jobicy.com (vagas remotas). Sem auth.";
 
-  async collect(): Promise<RawJob[]> {
+  async collect(strict = false, signal?: AbortSignal): Promise<RawJob[]> {
     try {
-      const res = await fetch(API, { headers: { "User-Agent": "job-hunter/0.1" } });
+      const timeout = AbortSignal.timeout(20_000);
+      const res = await fetch(API, {
+        headers: { "User-Agent": "job-hunter/0.1" }, signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
+      });
       if (!res.ok) {
+        if (strict) throw new Error(`HTTP ${res.status}`);
         logger.warn(`[jobicy] HTTP ${res.status}`);
         return [];
       }
@@ -57,6 +61,7 @@ export class JobicySource implements SourceAdapter {
       logger.info(`[jobicy] ${jobs.length} vagas`);
       return jobs;
     } catch (e) {
+      if (strict) throw e;
       logger.error(`[jobicy] erro: ${(e as Error).message}`);
       return [];
     }
