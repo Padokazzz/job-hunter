@@ -133,7 +133,15 @@ for (const action of ["login", "register", "resend"] as const) {
       if (managedAuth) {
         const result = await authRequest(action, email, password);
         if (result.status === 429) return reply.code(429).send({ error: "Aguarde antes de tentar novamente." });
-        if (result.status >= 500) return reply.code(503).send({ error: "Serviço de autenticação temporariamente indisponível." });
+        if (result.code === "PASSWORD_REQUIREMENTS") {
+          return reply.code(400).send({ error: "A senha não atende à política do site. Use pelo menos 15 caracteres, com maiúsculas, minúsculas, números e símbolos." });
+        }
+        if (result.status >= 500) {
+          return reply.code(503).send({
+            error: result.code === "FIREBASE_EMAIL_DELIVERY" ? "Não foi possível enviar o e-mail agora. Tente Reenviar link com o mesmo e-mail e senha." : "Serviço de autenticação temporariamente indisponível.",
+            code: result.code,
+          });
+        }
         if (result.status === 202) return reply.code(202).send({ email, confirmationRequired: true });
         if (result.status === 403) return reply.code(403).send({ error: "Confirme seu e-mail pelo link recebido. Se precisar, reenvie o link usando seu e-mail e senha." });
         const identity = result.user;

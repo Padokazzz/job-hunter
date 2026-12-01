@@ -5,7 +5,7 @@ async function api(path, options) {
   const data = await response.json();
   if (!response.ok) {
     if (response.status === 401) showAccount(null);
-    throw new Error(data.error || "Não foi possível concluir a operação.");
+    throw new Error(`${data.error || "Não foi possível concluir a operação."}${data.code ? ` (${data.code})` : ""}`);
   }
   return data;
 }

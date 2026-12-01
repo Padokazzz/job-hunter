@@ -38,3 +38,30 @@ test("envia o link de verificação e identifica apenas e-mails confirmados como
   assert.equal(confirmed.status, 200);
   assert.equal(confirmed.user?.localId, "test-user");
 });
+
+test("separa provedor de senha desabilitado, chave bloqueada e falha de envio", async (t) => {
+  process.env.FIREBASE_WEB_API_KEY = `AIza${"x".repeat(35)}`;
+  const { authRequest } = await import("../src/multiuser/managed-auth.js");
+  const email = "teste@example.test";
+  const password = "senha de teste apenas";
+  let error = { message: "OPERATION_NOT_ALLOWED", details: [] as { reason: string }[] };
+  let status = 400;
+  let allowSignup = false;
+  t.mock.method(console, "warn", () => {});
+  t.mock.method(globalThis, "fetch", async (url: URL) => {
+    if (allowSignup && url.pathname.endsWith(":signUp")) return Response.json({ idToken: "token" });
+    if (allowSignup && url.pathname.endsWith(":lookup")) {
+      return Response.json({ users: [{ localId: "user", email, emailVerified: false }] });
+    }
+    return Response.json({ error }, { status });
+  });
+
+  assert.equal((await authRequest("register", email, password)).code, "FIREBASE_EMAIL_PASSWORD_DISABLED");
+  status = 403;
+  error = { message: "Requests from this client are blocked.", details: [{ reason: "API_KEY_HTTP_REFERRER_BLOCKED" }] };
+  assert.equal((await authRequest("register", email, password)).code, "FIREBASE_API_ACCESS");
+  allowSignup = true;
+  status = 400;
+  error = { message: "INVALID_RECIPIENT_EMAIL", details: [] };
+  assert.equal((await authRequest("register", email, password)).code, "FIREBASE_EMAIL_DELIVERY");
+});
