@@ -6,14 +6,16 @@
   "scripts": {
     "dev": "tsx src/main.ts",
     "run": "tsx src/main.ts",
-    "dashboard": "tsx src/dashboard/server.ts",
+    "dashboard": "tsx src/multiuser/server.ts",
     "test": "tsx --test tests/*.test.ts",
     "db:push": "prisma db push",
     "db:generate": "prisma generate",
     "supabase:generate": "prisma generate --schema prisma/supabase/schema.prisma",
     "supabase:push": "prisma db push --schema prisma/supabase/schema.prisma",
     "db:purge": "tsx scripts/purge.ts",
-    "prisma:studio": "prisma studio"
+    "prisma:studio": "prisma studio",
+    "dashboard:legacy": "tsx src/dashboard/server.ts",
+    "collect:catalog": "tsx src/multiuser/collect.ts"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
@@ -24,9 +26,9 @@
   },
   "dependencies": {
     "@fastify/multipart": "^10.1.1",
-    "@fastify/static": "^8.0.0",
+    "@fastify/static": "^11.0.0",
     "@prisma/client": "^5.22.0",
-    "fastify": "^5.0.0",
+    "fastify": "^5.12.8",
     "pdf-parse": "^2.4.5"
   },
   "allowScripts": {

@@ -1,4 +1,4 @@
-FROM node:20-slim AS base
+FROM node:24-slim AS base
 
 RUN apt-get update && apt-get install -y \
     openssl \
@@ -49,4 +49,4 @@ VOLUME ["/app/uploads"]
 
 EXPOSE 3000
 
-CMD ["npx", "tsx", "src/dashboard/server.ts"]
+CMD ["node", "--import", "tsx", "src/multiuser/server.ts"]

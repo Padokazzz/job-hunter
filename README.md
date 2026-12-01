@@ -141,49 +141,29 @@ A opção `AUTO_PREPARE`, quando habilitada, pode preparar materiais para vagas 
 
 O projeto não tem como objetivo contornar CAPTCHA, autenticação multifator ou mecanismos anti-bot.
 
+## Painel multiusuário
+
+Cada pessoa cria uma conta com e-mail e senha, envia um PDF com texto selecionável de até 5 MB e pode substituir, exportar ou excluir o arquivo pela interface. A exportação baixa o PDF original. O painel extrai texto das primeiras 20 páginas e ordena até 50 recomendações por coincidência de termos com títulos e descrições. A pontuação é uma estimativa textual e depende dos idiomas e das vagas disponíveis nas fontes.
+
+O catálogo atualiza a cada seis horas no Docker. No painel, **Coletar vagas agora** solicita uma atualização manual. Salvar um currículo recalcula as recomendações com o catálogo disponível e solicita uma coleta em segundo plano. O catálogo compartilhado executa uma coleta por vez, com intervalo mínimo de cinco minutos entre inícios. Quando a coleta termina, o painel atualiza as recomendações. O Jobicy oferece vagas remotas de várias áreas. Para habilitar buscas adicionais na Gupy, configure `CATALOG_GUPY_TERMS` com os termos públicos usados pelo coletor. Os currículos e os dados da conta ficam no PostgreSQL e o ranking roda localmente.
+
+Vagas com prazo vencido ou encerramento confirmado ficam fora das recomendações. Para a Gupy, a data sem horário vale até o fim do dia no horário de Brasília. O catálogo verifica em lote o status do Jobicy durante a coleta, com intervalo mínimo de uma hora por vaga. Quando a fonte não informa prazo nem confirma encerramento, a recomendação depende da atualização das informações da fonte. Use **Marcar como aplicada** depois de se candidatar. A vaga permanece no histórico privado **Vagas aplicadas** mesmo após o encerramento.
+
+O bot e o painel individuais continuam disponíveis com `npm run run` e `npm run dashboard:legacy`, respectivamente. O painel individual deve ser usado apenas em loopback. Contas novas começam sem dados. Quem já usava o painel individual pode enviar seu PDF para a nova conta.
+
 ## Executar com Docker
 
-### Pré-requisitos
-
-- Docker.
-- Docker Compose.
-
-Clone o repositório e configure o ambiente:
-
-```bash
-git clone https://github.com/Padokazzz/job-hunter.git
-cd job-hunter
-cp .env.example .env
-```
-
-Edite o arquivo `.env` com suas configurações. Defina uma senha forte para o PostgreSQL e informe os dados de candidato exigidos pelo fluxo de preparação de candidaturas.
-
-Inicie o painel, o PostgreSQL e o coletor:
+Copie `.env.example` para `.env` e defina `POSTGRES_PASSWORD`. Execute:
 
 ```bash
 docker compose up --build -d
 ```
 
-O [painel local](http://localhost:3000) fica disponível na porta 3000 por padrão. A API usa a mesma porta, em rotas como [estatísticas](http://localhost:3000/api/stats).
+Abra [o painel local](http://localhost:3000). Veja os logs com `docker compose logs -f dashboard scheduler`. Para executar uma atualização manual, use `docker compose --profile run-bot run --rm bot`.
 
-Para acompanhar os logs:
+Para expor o painel, use um proxy HTTPS com `PUBLIC_ORIGIN` igual à origem pública e preserve o cabeçalho `Host`. Mantenha a porta interna em loopback, aplique limites de requisição por cliente no proxy e configure backup com acesso restrito, incluindo os PDFs. O limite de login da aplicação é local ao processo e usa o endereço da conexão. Atrás de proxy, clientes podem compartilhar esse limite.
 
-```bash
-docker compose logs -f dashboard
-docker compose logs -f scheduler
-```
-
-Para executar uma coleta manual pelo serviço configurado:
-
-```bash
-docker compose --profile run-bot run --rm bot
-```
-
-Para encerrar:
-
-```bash
-docker compose down
-```
+Ao usar Supabase, desabilite a Data API para este banco dedicado ou restrinja o acesso às tabelas antes de executar `npm run db:push`. A conexão Prisma deve usar um papel de servidor e suas credenciais devem ficar no backend. Para instalações existentes, mantenha um backup antes de aplicar mudanças de schema.
 
 ## Configuração
 
@@ -210,7 +190,9 @@ Com Node.js instalado, os comandos disponíveis incluem:
 | Comando | Descrição |
 | --- | --- |
 | `npm run dev` | Executa o processo de coleta. |
-| `npm run dashboard` | Inicia o dashboard. |
+| `npm run dashboard` | Inicia o painel multiusuário. |
+| `npm run dashboard:legacy` | Inicia o painel individual em loopback. |
+| `npm run collect:catalog` | Atualiza o catálogo multiusuário. |
 | `npm test` | Executa os testes. |
 | `npm run db:push` | Aplica o schema ao banco. |
 | `npm run db:generate` | Gera o cliente Prisma. |
@@ -273,3 +255,15 @@ Antes de utilizar um banco externo, revise as instruções e o schema apropriado
 ## Licença
 
 MIT
+
+## Piloto gratuito com Render, Neon e Firebase
+
+1. Crie um projeto **Free dedicado** no Neon, com Data API desativada. Use uma branch de teste para validar o schema antes da branch de produção. Em **Connect**, copie a URI direta do proprietário e forneça-a ao comando `npm run db:push` como `DATABASE_URL`. Use TLS com validação de certificado (`sslmode=require&sslaccept=strict`).
+2. Na branch de produção, depois de aplicar o schema, conecte-se pelo `psql` com a mesma URI direta e execute `\i prisma/neon/runtime-role.sql` seguido de `\password jobhunter_app`. Use uma senha forte. No Render, use a URI **com pool** do papel `jobhunter_app`, com TLS e validação de certificado. Reserve a URI do proprietário para alterações de schema e backups. Em uma instalação existente, depois de atualizar o schema, execute novamente o SQL de permissões antes de atualizar o serviço. A senha existente pode ser mantida.
+3. No Firebase, mantenha o projeto no plano **Spark** e habilite **Authentication → Sign-in method → Email/Password**. Em **Project settings**, registre um app Web e copie o valor de `apiKey`. O Firebase envia os links de confirmação pelo remetente padrão. O usuário abre o link e volta ao Job Hunter para entrar. Se precisar reenviar o link, informa o e-mail e a senha no painel e usa **Reenviar link**. Configure a política de senha do projeto para exigir 15 caracteres também no provedor.
+4. No Render, crie um **Blueprint** a partir do repositório e selecione `feature/multiusuario`. O manifesto cria um serviço web **Free**. Informe `DATABASE_URL`, `FIREBASE_WEB_API_KEY` e `RESUME_ENCRYPTION_KEY`. Gere a última com `openssl rand -hex 32` e mantenha uma cópia protegida fora do banco. O Render fornece o domínio HTTPS e a porta.
+5. Teste com dois e-mails reais. Confirme que o login fica bloqueado antes da verificação e que cada conta acessa apenas seus próprios dados. Faça backups restritos com a conexão direta e teste a restauração com a chave de criptografia. Configure MFA nos painéis administrativos.
+
+Custos dependem de manter Render e Neon no plano Free e Firebase no Spark. Os serviços podem pausar ou atingir suas franquias. O Firebase limita os envios de e-mail e exige o plano Blaze para SMS real. Nesse deploy a coleta ocorre por upload ou pelo botão do site. O agendamento periódico continua disponível pelo Docker.
+
+O PDF, o nome do arquivo e o texto extraído são criptografados pelo aplicativo. O e-mail continua armazenado para identificação da conta. O piloto usa um banco novo. Caso já existam usuários no modo local ou no cadastro anterior, planeje a migração antes de apontar o novo provedor para um banco que já contém dados.

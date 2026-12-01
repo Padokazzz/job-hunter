@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Job Hunter</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header>
+    <a href="/">Job Hunter</a>
+    <button id="logout" type="button" hidden>Sair</button>
+  </header>
+  <main>
+    <p id="feedback" role="status"></p>
+    <section id="auth" hidden>
+      <h1>Entre na sua conta</h1>
+      <form id="credentials">
+        <label>E-mail <input name="email" type="email" autocomplete="username" required maxlength="254"></label>
+        <label>Senha <input name="password" type="password" autocomplete="current-password" required minlength="15" maxlength="256"></label>
+        <p class="muted">Use pelo menos 15 caracteres.</p>
+        <div class="actions">
+          <button type="submit" value="login">Entrar</button>
+          <button type="submit" value="register" class="secondary">Criar conta</button>
+          <button id="resend" type="submit" value="resend" class="secondary" hidden>Reenviar link</button>
+        </div>
+      </form>
+    </section>
+    <div id="workspace" hidden>
+      <h1>Minhas oportunidades</h1>
+      <p id="account" class="muted"></p>
+      <section>
+        <h2>Meu currículo</h2>
+        <p id="resume-name"></p>
+        <form id="upload">
+          <label>Currículo em PDF <input name="resume" type="file" accept=".pdf,application/pdf" required></label>
+          <p class="muted">Até 5 MB, com texto selecionável.</p>
+          <button type="submit">Salvar currículo</button>
+        </form>
+        <div id="resume-actions" class="actions" hidden>
+          <a href="/api/resume/export" class="button secondary">Exportar PDF</a>
+          <button id="remove" type="button" class="secondary">Remover PDF</button>
+        </div>
+      </section>
+      <section>
+        <div class="section-heading">
+          <h2>Vagas compatíveis</h2>
+          <button id="collect" type="button" class="secondary">Coletar vagas agora</button>
+        </div>
+        <p id="collection-status" class="muted" role="status"></p>
+        <p id="catalog-status" class="muted"></p>
+        <ul id="jobs"></ul>
+      </section>
+      <section>
+        <h2>Vagas aplicadas</h2>
+        <p id="applied-status" class="muted" role="status"></p>
+        <ul id="applied-jobs"></ul>
+        <div id="applied-pages" class="actions" hidden>
+          <button id="applied-prev" class="secondary" type="button">Anterior</button>
+          <button id="applied-next" class="secondary" type="button">Próxima</button>
+        </div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

@@ -3,6 +3,8 @@ import type { NormalizedJob, WorkModel, Seniority, English } from "./types.js";
 export interface RawJob {
   source: string;
   externalId: string;
+  sourcePostingId?: string;
+  expiresAt?: Date | null;
   url: string;
   company: string;
   title: string;

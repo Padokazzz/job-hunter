@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: job-hunter
+    runtime: node
+    plan: free
+    branch: feature/multiusuario
+    buildCommand: npm ci && npm run db:generate
+    startCommand: node --import tsx src/multiuser/server.ts
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: 24
+      - key: DASHBOARD_HOST
+        value: 0.0.0.0
+      - key: JOBHUNTER_DB_CONFIRMED
+        value: "1"
+      - key: DATABASE_URL
+        sync: false
+      - key: FIREBASE_WEB_API_KEY
+        sync: false
+      - key: RESUME_ENCRYPTION_KEY
+        sync: false

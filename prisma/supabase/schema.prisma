@@ -127,3 +127,68 @@ model Resume {
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 }
+model Account {
+  id           String           @id @default(cuid())
+  email        String           @unique
+  passwordHash String?
+  sessions     AccountSession[]
+  resume       AccountResume?
+  applications CatalogApplication[]
+}
+
+model AccountSession {
+  tokenHash String   @id
+  accountId String
+  account   Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+
+  @@index([expiresAt])
+}
+
+model AccountResume {
+  accountId String   @id
+  account   Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  name      String
+  pdf       Bytes
+  encrypted Boolean  @default(false)
+  text      String
+  updatedAt DateTime @updatedAt
+}
+
+model CatalogJob {
+  id                String               @id
+  source            String
+  sourcePostingId   String?
+  title             String
+  company           String
+  location          String
+  url               String
+  description       String
+  lastSeenAt        DateTime
+  expiresAt         DateTime?
+  closedAt          DateTime?
+  statusCheckedAt   DateTime?
+  applications      CatalogApplication[]
+
+  @@index([lastSeenAt])
+  @@index([source, statusCheckedAt])
+}
+
+model CatalogApplication {
+  accountId String
+  account   Account    @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  jobId     String
+  job       CatalogJob @relation(fields: [jobId], references: [id], onDelete: Restrict)
+  appliedAt DateTime   @default(now())
+
+  @@id([accountId, jobId])
+  @@index([accountId, appliedAt])
+  @@index([jobId])
+}
+
+model CatalogCollection {
+  id         Int       @id
+  status     String
+  leaseUntil DateTime
+  retryAfter DateTime
+}

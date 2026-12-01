@@ -185,3 +185,19 @@ describe("Jobicy parseJobicyJob", () => {
     assert.equal(parseJobicyJob({ jobTitle: "", url: "" }), null);
   });
 });
+
+test("lê o último dia de inscrições da Gupy no horário de Brasília", () => {
+  const job = { id: 91, name: "Enfermeira", applicationDeadline: "2026-12-22" };
+  assert.equal(parseGupyJob(job)?.expiresAt?.toISOString(), "2026-12-23T02:59:59.999Z");
+  assert.equal(parseGupyJob({ ...job, applicationDeadline: "2026-02-30" })?.expiresAt, undefined);
+  assert.equal(parseGupyJob({ ...job, applicationDeadline: null })?.expiresAt, null);
+});
+
+test("lê o ID do Jobicy e preserva o instante de expiração", () => {
+  const job = parseJobicyJob({
+    id: 42, jobTitle: "Designer", url: "https://jobicy.com/jobs/42",
+    expiryDate: "2026-12-22T23:59:59+01:00",
+  });
+  assert.equal(job?.sourcePostingId, "42");
+  assert.equal(job?.expiresAt?.toISOString(), "2026-12-22T22:59:59.000Z");
+});

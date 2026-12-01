@@ -817,7 +817,7 @@ async function classifySavedPostings() {
   if (count) logger.info(`Idioma identificado para ${count} vagas existentes.`);
 }
 
-classifySavedPostings().then(() => app.listen({ port: PORT, host: "0.0.0.0" })).then(async () => {
+classifySavedPostings().then(() => app.listen({ port: PORT, host: "127.0.0.1" })).then(async () => {
   logger.info(`Dashboard em http://localhost:${PORT} (aquecendo cache...)`);
   // Aquece o pool do Supabase e o cache ANTES do primeiro usuario abrir a pagina,
   // para o 1o acesso e o auto-refresh nunca pagarem o custo frio do pooler.
