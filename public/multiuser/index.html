@@ -23,19 +23,9 @@
         <div class="actions">
           <button type="submit" value="login">Entrar</button>
           <button type="submit" value="register" class="secondary">Criar conta</button>
+          <button id="resend" type="submit" value="resend" class="secondary" hidden>Reenviar link</button>
         </div>
       </form>
-      <form id="confirmation" hidden>
-        <p>Confira sua caixa de entrada e informe o código recebido.</p>
-        <label>E-mail <input name="email" type="email" autocomplete="username" required maxlength="254"></label>
-        <label>Código <input name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,10}" maxlength="10" required></label>
-        <div class="actions">
-          <button type="submit" value="verify">Confirmar e-mail</button>
-          <button type="submit" value="resend" formnovalidate class="secondary">Reenviar código</button>
-          <button type="button" id="back-to-login" class="secondary">Voltar</button>
-        </div>
-      </form>
-      <button type="button" id="open-confirmation" class="secondary" hidden>Já tenho um código</button>
     </section>
     <div id="workspace" hidden>
       <h1>Minhas oportunidades</h1>

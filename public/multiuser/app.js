@@ -134,57 +134,20 @@ byId("credentials").addEventListener("submit", (event) => {
   event.preventDefault();
   const form = event.currentTarget;
   const body = Object.fromEntries(new FormData(form));
-  const action = event.submitter?.value === "register" ? "register" : "login";
+  const action = event.submitter?.value ?? "login";
   void perform(async () => {
     const { email, confirmationRequired } = await api(`/auth/${action}`, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     });
+    if (confirmationRequired) {
+      form.elements.password.value = "";
+      byId("feedback").textContent = "Confira a caixa de entrada e o spam. Abra o link de confirmação do Firebase e depois volte para entrar.";
+      return;
+    }
     form.reset();
-    if (confirmationRequired) { openConfirmation(email); return; }
     showAccount(email);
     await refresh();
   }, [...form.querySelectorAll("button")]);
-});
-
-const confirmation = byId("confirmation");
-
-function openConfirmation(email) {
-  byId("credentials").hidden = true;
-  byId("open-confirmation").hidden = true;
-  confirmation.hidden = false;
-  confirmation.elements.email.value = email;
-  (email ? confirmation.elements.code : confirmation.elements.email).focus();
-}
-
-byId("open-confirmation").addEventListener("click", () => openConfirmation(byId("credentials").elements.email.value));
-byId("back-to-login").addEventListener("click", () => {
-  confirmation.hidden = true;
-  confirmation.reset();
-  byId("credentials").hidden = false;
-  byId("open-confirmation").hidden = false;
-  byId("feedback").textContent = "";
-});
-
-confirmation.addEventListener("submit", (event) => {
-  event.preventDefault();
-  const action = event.submitter?.value === "resend" ? "resend" : "verify";
-  if (!confirmation.elements.email.reportValidity()) return;
-  const body = Object.fromEntries(new FormData(confirmation));
-  void perform(async () => {
-    const { email } = await api(`/auth/${action}`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-    });
-    if (action === "resend") {
-      byId("feedback").textContent = "Confira sua caixa de entrada para receber um novo código.";
-      return;
-    }
-    confirmation.reset();
-    confirmation.hidden = true;
-    byId("credentials").hidden = false;
-    byId("open-confirmation").hidden = false;
-    showAccount(email);
-    await refresh();
-  }, [...confirmation.querySelectorAll("button")]);
 });
 
 byId("upload").addEventListener("submit", (event) => {
@@ -219,7 +182,7 @@ byId("logout").addEventListener("click", () => {
 void perform(async () => {
   showAccount(null);
   const { emailConfirmation } = await api("/auth/config");
-  byId("open-confirmation").hidden = !emailConfirmation;
+  byId("resend").hidden = !emailConfirmation;
   const response = await fetch("/api/me");
   if (response.status === 401) return;
   if (!response.ok) throw new Error("Não foi possível verificar a sessão.");

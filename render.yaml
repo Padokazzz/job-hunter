@@ -16,9 +16,7 @@ services:
         value: "1"
       - key: DATABASE_URL
         sync: false
-      - key: SUPABASE_URL
-        sync: false
-      - key: SUPABASE_PUBLISHABLE_KEY
+      - key: FIREBASE_WEB_API_KEY
         sync: false
       - key: RESUME_ENCRYPTION_KEY
         sync: false

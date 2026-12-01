@@ -94,28 +94,29 @@ let rankingInFlight = 0;
 const cleanup = setInterval(() => {
   const now = Date.now();
   for (const [ip, entry] of attempts) if (entry.expires <= now) attempts.delete(ip);
-  prisma.accountSession.deleteMany({ where: { expiresAt: { lte: new Date() } } })
-    .catch(() => console.error("Falha ao limpar sessões expiradas."));
 }, 60_000);
 cleanup.unref();
+let nextSessionCleanup = 0;
+
+function cleanupExpiredSessions(now: number) {
+  if (nextSessionCleanup > now) return;
+  nextSessionCleanup = now + 60 * 60_000;
+  void prisma.accountSession.deleteMany({ where: { expiresAt: { lte: new Date(now) } } })
+    .catch(() => console.error("Falha ao limpar sessões expiradas."));
+}
 
 app.get("/api/auth/config", async () => ({ emailConfirmation: managedAuth }));
 
-for (const action of ["login", "register", "verify", "resend"] as const) {
+for (const action of ["login", "register", "resend"] as const) {
   app.post(`/api/auth/${action}`, async (req, reply) => {
-    const body = req.body as { email?: unknown; password?: unknown; code?: unknown } | undefined;
+    const body = req.body as { email?: unknown; password?: unknown } | undefined;
     const email = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
     const password = body?.password;
-    const code = typeof body?.code === "string" ? body.code.trim() : "";
     if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return reply.code(400).send({ error: "Informe um e-mail válido." });
     }
-    if (action === "verify" && !/^\d{6,10}$/.test(code)) {
-      return reply.code(400).send({ error: "Informe o código recebido por e-mail." });
-    }
-    if ((action === "register" || action === "login") &&
-      (typeof password !== "string" || password.length < 15 || Buffer.byteLength(password) > (managedAuth ? 72 : 256))) {
-      return reply.code(400).send({ error: `Use uma senha de pelo menos 15 caracteres e até ${managedAuth ? 72 : 256} bytes.` });
+    if (typeof password !== "string" || password.length < 15 || Buffer.byteLength(password) > (managedAuth ? 128 : 256)) {
+      return reply.code(400).send({ error: `Use uma senha de pelo menos 15 caracteres e até ${managedAuth ? 128 : 256} bytes.` });
     }
     const now = Date.now();
     const prior = attempts.get(req.ip);
@@ -130,36 +131,28 @@ for (const action of ["login", "register", "verify", "resend"] as const) {
     try {
       let accountId: string;
       if (managedAuth) {
-        const result = await authRequest(action, email, action === "verify" ? code : String(password ?? ""));
+        const result = await authRequest(action, email, password);
         if (result.status === 429) return reply.code(429).send({ error: "Aguarde antes de tentar novamente." });
         if (result.status >= 500) return reply.code(503).send({ error: "Serviço de autenticação temporariamente indisponível." });
-        if (action === "register" || action === "resend") {
-          if (!result.ok || result.access_token) {
-            return reply.code(400).send({ error: "Não foi possível enviar o código. Confira os dados e tente novamente." });
-          }
-          return reply.code(202).send({ email, confirmationRequired: true });
-        }
-
+        if (result.status === 202) return reply.code(202).send({ email, confirmationRequired: true });
+        if (result.status === 403) return reply.code(403).send({ error: "Confirme seu e-mail pelo link recebido. Se precisar, reenvie o link usando seu e-mail e senha." });
         const identity = result.user;
-        if (!result.ok || !identity?.id || identity.email?.toLowerCase() !== email || !identity.email_confirmed_at) {
-          return reply.code(400).send({ error: action === "verify" ? "Código inválido ou expirado." : "Credenciais inválidas ou e-mail ainda não confirmado." });
+        if (result.status !== 200 || !identity?.emailVerified || !identity.localId) {
+          return reply.code(400).send({ error: "Não foi possível concluir a operação. Confira o e-mail e a senha." });
         }
-        if (action === "verify") {
-          try {
-            await prisma.account.upsert({
-              where: { id: identity.id }, create: { id: identity.id, email }, update: {},
-            });
-          } catch (error) {
-            if ((error as { code?: string }).code === "P2002") {
-              return reply.code(409).send({ error: "Este e-mail já está associado a uma conta local. Contate o suporte." });
-            }
-            throw error;
+        const id = `firebase:${identity.localId}`;
+        try {
+          const account = await prisma.account.upsert({
+            where: { id }, create: { id, email }, update: { email }, select: { id: true },
+          });
+          accountId = account.id;
+        } catch (error) {
+          if ((error as { code?: string }).code === "P2002") {
+            return reply.code(409).send({ error: "Este e-mail está associado a outra conta. Contate o suporte." });
           }
+          throw error;
         }
-        const account = await prisma.account.findUnique({ where: { id: identity.id }, select: { id: true, email: true } });
-        if (!account || account.email !== email) return reply.code(400).send({ error: "Confirme o e-mail com o código antes de entrar." });
-        accountId = account.id;
-      } else if (action === "verify" || action === "resend") {
+      } else if (action === "resend") {
         return reply.code(404).send({ error: "Confirmação por e-mail indisponível neste ambiente." });
       } else if (action === "register") {
         const passwordHash = await hashPassword(String(password));
@@ -188,6 +181,7 @@ for (const action of ["login", "register", "verify", "resend"] as const) {
           data: { accountId, tokenHash: hashToken(token), expiresAt: new Date(Date.now() + sessionLifetime * 1000) },
         });
       });
+      cleanupExpiredSessions(Date.now());
       return reply.header("Set-Cookie", cookieValue(token, sessionLifetime)).send({ email });
     } finally {
       authInFlight--;
@@ -202,9 +196,9 @@ await app.register(async (privateApi) => {
     const tokenHash = sessionKey(req.headers.cookie);
     const session = tokenHash && await prisma.accountSession.findFirst({
       where: { tokenHash, expiresAt: { gt: new Date() } },
-      select: { account: { select: { id: true, email: true, passwordHash: true } } },
+      select: { account: { select: { id: true, email: true } } },
     });
-    if (!session || (managedAuth && session.account.passwordHash !== null)) return reply.code(401).send({ error: "Entre na sua conta." });
+    if (!session || (managedAuth && !session.account.id.startsWith("firebase:"))) return reply.code(401).send({ error: "Entre na sua conta." });
     req.accountId = session.account.id;
     req.accountEmail = session.account.email;
   });
@@ -304,12 +298,10 @@ declare module "fastify" {
   }
 }
 
-app.get("/healthz", async () => {
-  await prisma.$queryRaw`SELECT 1 FROM "Account" LIMIT 0`;
-  return { ok: true };
-});
+app.get("/healthz", async () => ({ ok: true }));
 
 try {
+  await prisma.$queryRaw`SELECT 1 FROM "Account" LIMIT 0`;
   await app.listen({ port, host: process.env.DASHBOARD_HOST ?? "127.0.0.1" });
   console.log(`Job Hunter disponível em ${origin.origin}`);
 } catch (error) {
