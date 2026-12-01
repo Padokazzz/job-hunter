@@ -5,13 +5,14 @@ if (key && !/^AIza[\w-]{35}$/.test(key)) {
 
 export const managedAuth = Boolean(key);
 
-type Endpoint = "signUp" | "signInWithPassword" | "lookup" | "sendOobCode";
+type Endpoint = "signInWithIdp" | "signUp" | "signInWithPassword" | "lookup" | "sendOobCode";
 interface Identity {
   localId?: string;
   email?: string;
   emailVerified?: boolean;
 }
 interface FirebaseResponse {
+  needConfirmation?: boolean;
   idToken?: string;
   users?: Identity[];
   error?: { message?: string; details?: { reason?: string }[] };
@@ -69,4 +70,16 @@ export async function authRequest(action: "login" | "register" | "resend", email
   } catch {
     return { status: 503 };
   }
+}
+
+export async function firebaseGoogleIdentity(idToken: string, requestUri: string) {
+  const signIn = await request("signInWithIdp", {
+    postBody: new URLSearchParams({ id_token: idToken, providerId: "google.com" }).toString(),
+    requestUri, returnSecureToken: true,
+  });
+  if (signIn.status !== 200 || !signIn.result.idToken || signIn.result.needConfirmation) return null;
+  const account = await request("lookup", { idToken: signIn.result.idToken });
+  const user = account.result.users?.[0];
+  if (account.status !== 200 || user?.emailVerified !== true || !user.email || !user.localId) return null;
+  return { localId: user.localId, email: user.email.toLowerCase() };
 }

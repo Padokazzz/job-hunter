@@ -9,5 +9,5 @@ $$;
 GRANT USAGE ON SCHEMA public TO jobhunter_app;
 GRANT SELECT, INSERT, UPDATE ON public."Account", public."CatalogCollection" TO jobhunter_app;
 GRANT SELECT, INSERT, DELETE ON public."AccountSession" TO jobhunter_app;
-GRANT SELECT, INSERT, UPDATE, DELETE ON public."AccountResume", public."CatalogJob", public."CatalogApplication" TO jobhunter_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public."AccountResume", public."CatalogJob", public."CatalogApplication", public."AccountResumeVersion", public."CatalogRun" TO jobhunter_app;
 COMMIT;

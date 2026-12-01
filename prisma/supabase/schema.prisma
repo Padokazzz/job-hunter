@@ -134,6 +134,7 @@ model Account {
   sessions     AccountSession[]
   resume       AccountResume?
   applications CatalogApplication[]
+  resumeHistory AccountResumeVersion[]
 }
 
 model AccountSession {
@@ -155,6 +156,19 @@ model AccountResume {
   updatedAt DateTime @updatedAt
 }
 
+model AccountResumeVersion {
+  id        String   @id @default(cuid())
+  accountId String
+  account   Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  name      String
+  pdf       Bytes
+  encrypted Boolean
+  text      String
+  savedAt   DateTime
+
+  @@index([accountId, savedAt])
+}
+
 model CatalogJob {
   id                String               @id
   source            String
@@ -165,6 +179,8 @@ model CatalogJob {
   url               String
   description       String
   lastSeenAt        DateTime
+  firstSeenAt       DateTime             @default(now())
+  metadata          Json?
   expiresAt         DateTime?
   closedAt          DateTime?
   statusCheckedAt   DateTime?
@@ -179,7 +195,14 @@ model CatalogApplication {
   account   Account    @relation(fields: [accountId], references: [id], onDelete: Cascade)
   jobId     String
   job       CatalogJob @relation(fields: [jobId], references: [id], onDelete: Restrict)
-  appliedAt DateTime   @default(now())
+  appliedAt DateTime?  @default(now())
+  status    String     @default("APPLIED")
+  favorited Boolean    @default(false)
+  viewed    Boolean    @default(false)
+  hidden    Boolean    @default(false)
+  prepared  Boolean    @default(false)
+  followUpOn String?
+  privateData String?
 
   @@id([accountId, jobId])
   @@index([accountId, appliedAt])
@@ -191,4 +214,13 @@ model CatalogCollection {
   status     String
   leaseUntil DateTime
   retryAfter DateTime
+}
+
+
+model CatalogRun {
+  id          String   @id @default(cuid())
+  finishedAt  DateTime @default(now())
+  sources     Json
+
+  @@index([finishedAt])
 }

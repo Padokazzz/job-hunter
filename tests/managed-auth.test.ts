@@ -65,3 +65,29 @@ test("separa provedor de senha desabilitado, chave bloqueada e falha de envio", 
   error = { message: "INVALID_RECIPIENT_EMAIL", details: [] };
   assert.equal((await authRequest("register", email, password)).code, "FIREBASE_EMAIL_DELIVERY");
 });
+
+test("Google resolve a conta pelo UID do Firebase e exige e-mail verificado", async (t) => {
+  process.env.FIREBASE_WEB_API_KEY = `AIza${"x".repeat(35)}`;
+  const { firebaseGoogleIdentity } = await import("../src/multiuser/managed-auth.js");
+  let emailVerified = false;
+  let needConfirmation = false;
+  t.mock.method(globalThis, "fetch", async (input: URL, options: RequestInit) => {
+    const body = JSON.parse(String(options.body));
+    if (input.pathname.endsWith(":signInWithIdp")) {
+      assert.equal(body.requestUri, "https://example.test");
+      const credential = new URLSearchParams(body.postBody);
+      assert.equal(credential.get("providerId"), "google.com");
+      assert.equal(credential.get("id_token"), "google-fixture");
+      return Response.json({ idToken: "firebase-fixture", needConfirmation });
+    }
+    assert.equal(body.idToken, "firebase-fixture");
+    return Response.json({ users: [{ localId: "same-account", email: "Teste@example.test", emailVerified }] });
+  });
+  assert.equal(await firebaseGoogleIdentity("google-fixture", "https://example.test"), null);
+  emailVerified = true;
+  assert.deepEqual(await firebaseGoogleIdentity("google-fixture", "https://example.test"), {
+    localId: "same-account", email: "teste@example.test",
+  });
+  needConfirmation = true;
+  assert.equal(await firebaseGoogleIdentity("google-fixture", "https://example.test"), null);
+});

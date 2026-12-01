@@ -2,6 +2,7 @@
 
 /* ============ helpers ============ */
 const $ = (s, r = document) => r.querySelector(s);
+const multiuser = location.pathname === "/painel";
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 
 async function api(path, opts = {}) {
@@ -10,6 +11,7 @@ async function api(path, opts = {}) {
   const res = await fetch(path, {
     credentials: "same-origin", headers: { Accept: "application/json" }, ...opts, signal,
   });
+  if (multiuser && res.status === 401) location.replace("/login");
   if (!res.ok) {
     let detail = "";
     try { const j = await res.json(); detail = j.error || JSON.stringify(j); } catch (e) {}
@@ -41,6 +43,12 @@ function esc(s) {
   if (s === null || s === undefined) return "";
   return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
+function safeLink(value) {
+  if (!value || !URL.canParse(value)) return "#";
+  const url = new URL(value);
+  return ["http:", "https:"].includes(url.protocol) && !url.username && !url.password ? esc(url.href) : "#";
+}
+
 function fmtDate(s) {
   if (!s) return "—";
   const d = new Date(s);
@@ -136,7 +144,8 @@ document.addEventListener("keydown", (event) => {
 
 const includeEnglishToggle = $("#include-english");
 try {
-  includeEnglishToggle.checked = localStorage.getItem("includeEnglishPostings") === "true";
+  const language = localStorage.getItem("includeEnglishPostings");
+  includeEnglishToggle.checked = language === null ? multiuser : language === "true";
 } catch {}
 
 function postingLanguagePath(path) {
@@ -409,7 +418,7 @@ function renderJobs(start = 0) {
     return `
     <tr data-idx="${idx}">
       <td class="title-cell">
-        ${j.url ? `<a href="${esc(j.url)}" target="_blank" rel="noopener" class="job-link" title="Abrir vaga em nova aba">${esc(j.title || "")}</a>` : esc(j.title || "")}
+        ${j.url ? `<a href="${safeLink(j.url)}" target="_blank" rel="noopener" class="job-link" title="Abrir vaga em nova aba">${esc(j.title || "")}</a>` : esc(j.title || "")}
         <div class="company"><span class="mobile-company">${esc(j.company || "")} · </span>${esc(j.location || "—")}</div>
         <div class="job-compact-meta">
           ${classTag(j.classification)}
@@ -607,6 +616,12 @@ function renderDrawer(j) {
   $("#m-title").textContent = j.title || "(sem título)";
   const stack = (j.technologies || []).map((t) => `<span class="pill">${esc(t)}</span>`).join("");
   $("#m-sub").innerHTML = `${esc(j.company || "")} · ${esc(j.location || "")} · ${esc(j.workModel || "")} · ${esc(j.seniority || "")} · ${classTag(j.classification)} · ${statusTag(j.status)} · Score ${j.score != null ? j.score : ""}`;
+  if (j.expiresAt) {
+    const deadline = document.createElement("div");
+    deadline.className = "muted";
+    deadline.textContent = `Prazo de inscrição: ${new Date(j.expiresAt).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}`;
+    $("#m-sub").append(deadline);
+  }
   $("#m-pills").innerHTML = stack || '<span class="muted">sem stack detectada</span>';
   $("#m-desc").textContent = j.description || "(sem descrição)";
   $("#m-reasons").innerHTML = (j.matchReasons || []).length ? j.matchReasons.map((r) => `<li>${esc(r)}</li>`).join("") : '<li class="muted">—</li>';
@@ -620,7 +635,8 @@ function renderDrawer(j) {
   $("#m-notes-msg").textContent = "";
   updateDrawerButtons(j);
   const availability = $("#m-unavailable");
-  availability.textContent = j.unavailable ? "Restaurar vaga" : "Marcar inválida";
+  availability.textContent = j.expired ? "Vaga expirada ou encerrada" : j.unavailable ? "Restaurar vaga" : "Marcar inválida";
+  availability.disabled = Boolean(j.expired);
   availability.onclick = () => setJobUnavailable(j, availability);
   $("#m-applied").textContent = j.submittedAt ? "Acompanhar candidatura" : "Já me candidatei";
   $("#m-applied").onclick = () => {
@@ -648,7 +664,7 @@ function renderApplication(j) {
     <li><span class="tag ${a.safe ? "tag-ok" : "tag-warn"}">${a.safe ? "auto" : "manual"}</span> <strong>${esc(a.question)}</strong><br/><span>${esc(a.answer)}</span></li>`).join("") : '<div class="muted">—</div>';
   $("#m-app-content").innerHTML = `
     <div class="muted" style="margin-bottom:8px">Versão: ${esc(app.resumeVersion || "")} · Status: ${statusTag(app.status || "")} ${app.appliedAt ? ` · Enviada ${fmtDate(app.appliedAt)}` : ""}</div>
-    ${app.applicationUrl ? `<div style="margin-bottom:8px"><a href="${esc(app.applicationUrl)}" target="_blank" rel="noopener">Link de envio/confirmação</a></div>` : ""}
+    ${app.applicationUrl ? `<div style="margin-bottom:8px"><a href="${safeLink(app.applicationUrl)}" target="_blank" rel="noopener">Link de envio/confirmação</a></div>` : ""}
     <h5 class="app-h">Mensagem</h5><pre class="app-text">${esc(parsed.message || "")}</pre>
     <h5 class="app-h">Carta de apresentação</h5><pre class="app-text">${esc(app.coverLetter || "")}</pre>
     <h5 class="app-h">Pontos fortes</h5>${highlightsHtml}
@@ -864,7 +880,7 @@ async function loadReportDetail(id) {
     const bd = r.byClassification || {};
     const bdHtml = Object.entries(bd).map(([k, v]) => `<span class="pill">${esc(k)}: ${v}</span>`).join(" ") || "—";
     const jobsHtml = (r.topJobs || []).map((j) => `
-      <div style="margin-bottom:8px"><a href="${esc(j.url || "#")}" target="_blank" rel="noopener">${esc(j.title || "")}</a><br/>
+      <div style="margin-bottom:8px"><a href="${safeLink(j.url || "#")}" target="_blank" rel="noopener">${esc(j.title || "")}</a><br/>
       <span class="muted">${esc(j.company || "")} · score ${j.score != null ? j.score : ""}</span></div>`).join("") || '<div class="muted">—</div>';
     $("#report-detail-content").innerHTML = `
       <p><strong>Data:</strong> ${esc(r.date || "")}</p>
@@ -964,12 +980,12 @@ async function loadApplications(offset = 0) {
     $("#apps-empty").textContent = hasFilters ? "Nenhuma candidatura corresponde aos filtros." : "Nenhuma candidatura cadastrada.";
     body.innerHTML = items.map((a, index) => `
       <tr data-index="${index}">
-        <td><button type="button" data-open>${esc(a.jobTitle)}</button>${a.unavailable ? '<div class="muted">Anúncio indisponível</div>' : ""}</td><td>${esc(a.company)}</td>
+        <td><button type="button" data-open>${esc(a.jobTitle)}</button>${a.unavailable ? `<div class="muted">${a.expired ? 'Vaga expirada ou encerrada' : 'Anúncio indisponível'}</div>` : ""}</td><td>${esc(a.company)}</td>
         <td data-label="Etapa"><select aria-label="Etapa para ${esc(a.jobTitle)}">${stageOptions(a.status)}</select></td>
         <td data-label="Envio">${fmtCalendarDate(a.appliedAt)}${a.channel ? `<div class="muted">${esc(a.channel)}</div>` : ""}</td>
         <td data-label="Próximo passo"><button type="button" data-follow-up>${a.nextAction ? esc(a.nextAction) : "Definir próximo passo"}</button></td>
         <td data-label="Prazo">${fmtCalendarDate(a.followUpOn)}${a.followUpOn && a.followUpOn < localCalendarDate() && !["REJECTED", "CLOSED"].includes(a.status) ? ' <strong class="err-text">Vencido</strong>' : ""}</td>
-        <td data-label="Links">${a.applicationUrl ? `<a href="${esc(a.applicationUrl)}" target="_blank" rel="noopener">Envio</a> · ` : ""}${a.jobUrl ? `<a href="${esc(a.jobUrl)}" target="_blank" rel="noopener">Vaga</a>` : ""}</td>
+        <td data-label="Links">${a.applicationUrl ? `<a href="${safeLink(a.applicationUrl)}" target="_blank" rel="noopener">Envio</a> · ` : ""}${a.jobUrl ? `<a href="${safeLink(a.jobUrl)}" target="_blank" rel="noopener">Vaga</a>` : ""}</td>
       </tr>`).join("");
     for (const row of body.rows) {
       const application = items[Number(row.dataset.index)];
@@ -1133,7 +1149,7 @@ async function loadSettings() {
         </div>`;
     }
 
-    if (history.length > 1) {
+    if (history.length > 1 || (multiuser && history.length)) {
       resumeHtml += `
         <div class="panel">
           <h3 style="margin-bottom:15px">📚 Histórico de Currículos</h3>
@@ -1147,8 +1163,9 @@ async function loadSettings() {
                   <td>${fmtDate(r.createdAt)}</td>
                   <td>${r.isActive ? '<span class="tag tag-ok">Ativo</span>' : '<span class="tag">Inativo</span>'}</td>
                   <td>
-                    ${!r.isActive ? `<button class="btn-sm" onclick="activateResume('${r.id}')">Ativar</button>` : ""}
-                    <button class="btn-sm btn-danger" onclick="deleteResume('${r.id}')">Excluir</button>
+                    ${!r.isActive ? `<button class="btn-sm" data-resume-action="activate" data-id="${esc(r.id)}">Ativar</button>` : ""}
+                    ${multiuser ? `<a class="btn-sm" href="/api/resume/export?id=${encodeURIComponent(r.id)}">Exportar PDF</a>` : ""}
+                    <button class="btn-sm btn-danger" data-resume-action="delete" data-id="${esc(r.id)}">Excluir</button>
                   </td>
                 </tr>
               `).join("")}
@@ -1159,6 +1176,7 @@ async function loadSettings() {
 
     el.innerHTML = `
       <div style="display:grid;grid-template-columns:200px 1fr;gap:10px;margin-bottom:20px">
+        ${multiuser ? '<div class="muted">Conta</div><div id="settings-account"></div>' : ""}
         <div class="muted">DB Mode</div><div><strong>${esc(dbMode)}</strong></div>
         <div class="muted">Vagas nos idiomas selecionados</div><div><strong>${s.total}</strong></div>
         <div class="muted">Candidaturas</div><div><strong>${s.applied}</strong></div>
@@ -1166,7 +1184,17 @@ async function loadSettings() {
       <hr style="margin-bottom:20px"/>
       ${resumeHtml}
       <hr style="margin-top:20px"/>
-      <p class="muted" style="line-height:1.6">Alvo de produção: <strong>Supabase</strong>. A <strong>Fase 4</strong> é <strong>assistida</strong>: o bot <em>gera</em> a candidatura (mensagem, carta e respostas) a partir do currículo real, mas o <strong>envio é sempre humano</strong> — o bot <strong>nunca</strong> contorna CAPTCHA/2FA/anti-bot nem envia automaticamente.</p>`;
+      <p class="muted" style="line-height:1.6">Você revisa os materiais de candidatura antes de enviar pela fonte da vaga.</p>`;
+
+    for (const button of $$("[data-resume-action]", el)) {
+      button.addEventListener("click", () => button.dataset.resumeAction === "activate"
+        ? activateResume(button.dataset.id) : deleteResume(button.dataset.id));
+    }
+
+    if (multiuser) {
+      const account = await api("/api/me");
+      $("#settings-account").textContent = account.email;
+    }
 
     // Setup upload area
     const uploadArea = $("#resume-upload-area");
@@ -1219,7 +1247,10 @@ async function uploadResume(file) {
     invalidate("/api/technology-gaps");
     invalidate("/api/resume");
     invalidate("/api/settings");
+    invalidate("/api/stats");
+    invalidate("/api/jobs");
     loadSettings();
+    if (multiuser && data.collection) void watchCollection(data.collection);
   } catch (e) {
     statusEl.innerHTML = `<div class="err-text">❌ ${esc(e.message)}</div>`;
     toast("Erro ao enviar currículo", "error");
@@ -1273,6 +1304,55 @@ $("#auto-refresh").addEventListener("change", (e) => {
     toast("Auto-refresh ativado (45s)", "ok");
   } else if (autoTimer) { clearInterval(autoTimer); autoTimer = null; toast("Auto-refresh desativado"); }
 });
+
+let collectionWatcher = null;
+function watchCollection(initial) {
+  if (collectionWatcher) return collectionWatcher;
+  const status = $("#collection-progress");
+  const button = $("#btn-collect");
+  status.hidden = false;
+  button.disabled = true;
+  collectionWatcher = (async () => {
+    let state = initial;
+    const running = state.status === "RUNNING";
+    const end = Date.now() + 270000;
+    while (state.status === "RUNNING" && Date.now() < end) {
+      status.textContent = "Coletando vagas…";
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+      state = await api("/api/jobs/collection");
+    }
+    status.textContent = ({
+      SUCCESS: running ? "Coleta concluída." : "O catálogo foi atualizado recentemente.",
+      PARTIAL: "Catálogo atualizado. Algumas fontes ficaram indisponíveis.",
+      FAILED: "A coleta falhou. As vagas já salvas continuam disponíveis.",
+      RUNNING: "A coleta continua. Consulte novamente pelo botão.",
+    })[state.status] || "";
+    if (running && state.status !== "RUNNING") $("#btn-refresh").click();
+  })().catch((error) => { status.textContent = error.message; }).finally(() => {
+    button.disabled = false;
+    collectionWatcher = null;
+  });
+  return collectionWatcher;
+}
+
+if (multiuser) {
+  const collect = $("#btn-collect");
+  collect.hidden = false;
+  collect.addEventListener("click", async () => {
+    collect.disabled = true;
+    try { await watchCollection(await api("/api/jobs/collection", { method: "POST" })); }
+    catch (error) { showMsg(error.message); }
+    finally { collect.disabled = false; }
+  });
+  const logout = $("#btn-logout");
+  logout.hidden = false;
+  logout.addEventListener("click", async () => {
+    try {
+      await api("/api/auth/logout", { method: "POST" });
+      location.replace("/login");
+    } catch (error) { showMsg(error.message); }
+  });
+}
 
 /* ============ init ============ */
 (function init() {

@@ -1,6 +1,5 @@
 import fs from "node:fs";
 import path from "node:path";
-import { PDFParse } from "pdf-parse";
 
 export interface ParsedResume {
   textContent: string;
@@ -227,9 +226,14 @@ export async function parseResumeFromPDF(filePath: string): Promise<ParsedResume
 }
 
 export async function parseResumeFromBuffer(buffer: Buffer): Promise<ParsedResume> {
+  const { PDFParse } = await import("pdf-parse");
   const parser = new PDFParse({ data: buffer });
   const text = await parser.getText().then((result) => result.text).finally(() => parser.destroy());
 
+  return parseResumeText(text);
+}
+
+export function parseResumeText(text: string): ParsedResume {
   return {
     textContent: text,
     technologies: extractTechnologies(text),

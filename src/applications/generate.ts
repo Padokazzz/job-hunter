@@ -543,3 +543,34 @@ function generateFallbackApplication(job: NormalizedJob): GeneratedApplication {
     ],
   };
 }
+
+export function generateApplicationForResume(
+  job: NormalizedJob,
+  resume: import("../shared/resume-parser.js").ParsedResume,
+  email: string,
+): GeneratedApplication {
+  const matchedSkills = matchSkills(job.technologies, resume.technologies);
+  const requirements = extractJobRequirements(job.description);
+  const evidence = findMatchingExperiences(
+    [...requirements.requirements, ...requirements.responsibilities], resume.experience, resume.textContent,
+  );
+  const highlights = [...evidence, ...matchedSkills.map((skill) => `Conhecimento registrado no currículo: ${skill}`)];
+  const opening = `Olá! Tenho interesse na vaga de ${job.title} na ${job.company}.`;
+  const evidenceText = highlights.length ? `\n\n${highlights.map((line) => "• " + line).join("\n")}` : "";
+  return {
+    resumeVersion: "Currículo ativo",
+    matchedSkills,
+    highlights,
+    message: `${opening} Posso compartilhar meu currículo e conversar sobre a oportunidade?\n\n${email}`,
+    coverLetter: `${opening}${evidenceText}\n\nSegue meu currículo para avaliação. Estou à disposição para conversar.\n\n${email}`,
+    answers: [
+      ...matchedSkills.map((skill) => ({
+        question: `Você tem conhecimento em ${skill}?`,
+        answer: `Sim, ${skill} consta no meu currículo. Posso detalhar em uma conversa.`,
+        safe: true,
+      })),
+      { question: "Pretensão salarial", answer: "Preencha de acordo com sua expectativa.", safe: false },
+      { question: "Disponibilidade", answer: "Confirme sua disponibilidade antes de enviar.", safe: false },
+    ],
+  };
+}

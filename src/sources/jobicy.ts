@@ -33,10 +33,10 @@ export function parseJobicyJob(j: Record<string, unknown>): RawJob | null {
     location,
     workModel: "REMOTE",
     employmentType: null,
-    salaryMin: null,
-    salaryMax: null,
-    currency: "USD",
-    publishedAt: null,
+    salaryMin: typeof j.salaryMin === "number" && Number.isFinite(j.salaryMin) ? j.salaryMin : null,
+    salaryMax: typeof j.salaryMax === "number" && Number.isFinite(j.salaryMax) ? j.salaryMax : null,
+    currency: typeof j.salaryCurrency === "string" ? j.salaryCurrency : "USD",
+    publishedAt: parseDeadline(j.pubDate),
   };
 }
 
