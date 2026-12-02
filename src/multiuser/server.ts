@@ -15,8 +15,11 @@ import { publicJobsRoutes } from "./public-jobs.js";
 
 const port = Number(process.env.PORT ?? process.env.DASHBOARD_PORT ?? 3000);
 const renderUrl = process.env.RENDER_EXTERNAL_URL;
-const origin = new URL(process.env.PUBLIC_ORIGIN ?? renderUrl ?? `http://localhost:${port}`);
 const renderHost = renderUrl ? new URL(renderUrl).host : null;
+// Serviços criados manualmente no Render não recebem as variáveis do Blueprint.
+const defaultPublicOrigin = renderHost === "job-hunter-2zyx.onrender.com"
+  ? "https://jobhunter.thecodefy.com" : renderUrl;
+const origin = new URL(process.env.PUBLIC_ORIGIN ?? defaultPublicOrigin ?? `http://localhost:${port}`);
 const secure = origin.protocol === "https:";
 const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname);
 if ((!secure && (!loopback || origin.protocol !== "http:")) || origin.href !== origin.origin + "/") {
