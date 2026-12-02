@@ -141,6 +141,7 @@ app.get("/painel", async (req, reply) => {
 for (const [url, file] of [
   ["/app.js", "app.js"], ["/styles.css", "styles.css"],
   ["/conta.js", "multiuser/app.js"], ["/conta.css", "multiuser/styles.css"],
+  ["/job-hunter-logo.png", "job-hunter-logo.png"], ["/job-hunter-icon.png", "job-hunter-icon.png"],
 ] as const) {
   app.get(url, async (_req, reply) => reply.sendFile(file));
 }
