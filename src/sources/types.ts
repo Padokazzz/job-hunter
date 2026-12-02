@@ -8,6 +8,8 @@ export interface CollectionOptions {
   terms?: readonly string[];
 }
 
+export class CatalogSourceError extends Error {}
+
 export function sourceTimeout(signal?: AbortSignal, ms = 15_000) {
   const timeout = AbortSignal.timeout(ms);
   return signal ? AbortSignal.any([signal, timeout]) : timeout;

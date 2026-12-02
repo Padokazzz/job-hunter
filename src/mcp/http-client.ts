@@ -34,7 +34,7 @@ interface Session {
 }
 
 export class McpRequestError extends Error {
-  constructor(readonly status?: number) {
+  constructor(readonly status?: number, readonly method?: string) {
     super(status ? `MCP: HTTP ${status}.` : "MCP: resposta de erro da ferramenta.");
   }
 }
@@ -95,7 +95,7 @@ async function post(opts: ConnectionOptions, body: Record<string, unknown>, sess
   });
   if (!response.ok) {
     void response.body?.cancel().catch(() => {});
-    throw new McpRequestError(response.status);
+    throw new McpRequestError(response.status, typeof body.method === "string" ? body.method : undefined);
   }
   session.sessionId = response.headers.get("mcp-session-id") ?? session.sessionId;
   if (typeof body.id === "number") return readResponse(response, body.id);

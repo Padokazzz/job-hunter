@@ -1,5 +1,5 @@
 import type { RawJob } from "../jobs/normalize.js";
-import type { CollectionOptions, SourceAdapter } from "./types.js";
+import { CatalogSourceError, type CollectionOptions, type SourceAdapter } from "./types.js";
 import { logger } from "../shared/logger.js";
 import { callMcpTool, McpRequestError } from "../mcp/http-client.js";
 
@@ -156,11 +156,14 @@ export function parseIndeedSearch(result: unknown): RawJob[] {
   });
 }
 
-export class IndeedCollectionError extends Error {}
+export class IndeedCollectionError extends CatalogSourceError {}
 
 function diagnose(error: unknown) {
   const status = error instanceof McpRequestError ? error.status : undefined;
-  if (status === 401 || status === 403) return new IndeedCollectionError("Bright Data recusou o token ou a permissão da ferramenta.");
+  if (status === 401 || status === 403) {
+    const stage = error instanceof McpRequestError && error.method === "tools/call" ? "na chamada da ferramenta" : "na conexão MCP";
+    return new IndeedCollectionError(`Bright Data recusou o token ou a permissão ${stage} (HTTP ${status}).`);
+  }
   if (status === 402 || status === 429) return new IndeedCollectionError("Limite de uso ou saldo da Bright Data atingido.");
   if (error instanceof Error && ["TimeoutError", "AbortError"].includes(error.name)) {
     return new IndeedCollectionError("A Bright Data excedeu o tempo limite.");
@@ -175,9 +178,15 @@ export class IndeedSource implements SourceAdapter {
   note = "Vagas públicas via Bright Data. Requer BRIGHTDATA_API_TOKEN.";
 
   async collect({ strict, signal, terms }: CollectionOptions = {}): Promise<RawJob[]> {
-    const token = process.env.BRIGHTDATA_API_TOKEN?.trim();
+    const token = process.env.BRIGHTDATA_API_TOKEN?.trim().replace(/^Bearer\s+/i, "");
     if (!token) {
       if (strict) throw new IndeedCollectionError("BRIGHTDATA_API_TOKEN não está configurado.");
+      return [];
+    }
+    if (/\s|:\/\//.test(token)) {
+      const error = new IndeedCollectionError("Configure somente a chave da API Bright Data, sem a URL do MCP.");
+      if (strict) throw error;
+      logger.warn(`[indeed] ${error.message}`);
       return [];
     }
     const jobs = new Map<string, RawJob>();

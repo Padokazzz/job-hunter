@@ -1,0 +1,28 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { ProgramathorSource } from "../src/sources/programathor.js";
+
+test("recupera falha transitória e conserva vagas quando uma página posterior falha", async (t) => {
+  let firstAttempts = 0;
+  const requested: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    const path = new URL(url).pathname;
+    requested.push(path);
+    if (path === "/jobs") {
+      firstAttempts++;
+      return firstAttempts === 1 ? new Response(null, { status: 503 })
+        : new Response("<a class='vacancy' href='/jobs/123-desenvolvedor'><h3>Desenvolvedor &#99999999;</h3></a>");
+    }
+    return new Response(null, { status: 403 });
+  });
+  const jobs = await new ProgramathorSource().collect({ strict: true });
+  assert.deepEqual(requested, ["/jobs", "/jobs", "/jobs/page/2"]);
+  assert.equal(jobs[0]?.title, "Desenvolvedor");
+  assert.equal(jobs.length, 1);
+});
+
+test("não repete uma recusa e devolve o motivo sem o corpo da origem", async (t) => {
+  const mocked = t.mock.method(globalThis, "fetch", async () => new Response("detalhes da origem", { status: 403 }));
+  await assert.rejects(new ProgramathorSource().collect({ strict: true }), /recusou o acesso.*HTTP 403/);
+  assert.equal(mocked.mock.callCount(), 1);
+});
