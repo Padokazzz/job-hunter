@@ -67,18 +67,45 @@ const cooldownMs = 5 * 60_000;
 const collectionLimitMs = 3 * 60_000;
 const indeedQuotaId = 2;
 
-async function reserveIndeedCollection(now: Date) {
+const indeedSnapshotPrefix = "SNAPSHOT:";
+const maxSnapshotAgeMs = 2 * 86400_000;
+
+async function prepareIndeedCollection(now: Date) {
   const idle = new Date(0);
   const nextDay = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
   await prisma.catalogCollection.createMany({
     data: [{ id: indeedQuotaId, status: "IDLE", leaseUntil: idle, retryAfter: idle }],
     skipDuplicates: true,
   });
-  const reservation = await prisma.catalogCollection.updateMany({
-    where: { id: indeedQuotaId, retryAfter: { lte: now } },
-    data: { retryAfter: nextDay },
-  });
-  return reservation.count === 1;
+  const current = await prisma.catalogCollection.findUniqueOrThrow({ where: { id: indeedQuotaId } });
+  // Esta linha é exclusiva do Indeed. O status guarda o snapshot até o catálogo ser gravado.
+  const pending = current.status.startsWith(indeedSnapshotPrefix) &&
+    now.getTime() - current.retryAfter.getTime() < maxSnapshotAgeMs
+    ? current.status.slice(indeedSnapshotPrefix.length) : undefined;
+  const snapshotId = pending && /^[a-zA-Z0-9_-]{1,100}$/.test(pending) ? pending : undefined;
+  if (!snapshotId) {
+    const reservation = await prisma.catalogCollection.updateMany({
+      where: { id: indeedQuotaId, retryAfter: { lte: now } },
+      data: { retryAfter: nextDay, status: "IDLE" },
+    });
+    if (!reservation.count) return null;
+  }
+  return {
+    snapshotId,
+    save: async (id: string) => {
+      await prisma.catalogCollection.updateMany({
+        where: { id: indeedQuotaId, retryAfter: nextDay, status: "IDLE" },
+        data: { status: indeedSnapshotPrefix + id },
+      });
+    },
+    discard: async () => {
+      if (!snapshotId) return;
+      await prisma.catalogCollection.updateMany({
+        where: { id: indeedQuotaId, status: indeedSnapshotPrefix + snapshotId },
+        data: { status: "IDLE" },
+      });
+    },
+  };
 }
 
 async function collect() {
@@ -90,8 +117,9 @@ async function collect() {
   // Fontes independentes usam I/O em paralelo, mas as gravações usam o pool em série.
   const sourceSignal = AbortSignal.any([signal, AbortSignal.timeout(110_000)]);
   const fetched = await Promise.allSettled(sources.map(async (source) => {
-    if (source.id === "indeed" && !await reserveIndeedCollection(lastSeenAt)) return null;
-    return source.collect(sourceSignal);
+    if (source.id !== "indeed") return source.collect(sourceSignal);
+    const checkpoint = await prepareIndeedCollection(lastSeenAt);
+    return checkpoint ? source.collect(sourceSignal, checkpoint) : null;
   }));
   let attempted = 0;
   for (const [index, source] of sources.entries()) {
@@ -101,6 +129,12 @@ async function collect() {
     try {
       if (result?.status !== "fulfilled" || result.value === null) throw result?.status === "rejected" ? result.reason : undefined;
       const count = await saveCatalog(result.value, lastSeenAt);
+      if (source.id === "indeed") {
+        await prisma.catalogCollection.updateMany({
+          where: { id: indeedQuotaId, status: { startsWith: indeedSnapshotPrefix } },
+          data: { status: "IDLE" },
+        });
+      }
       console.log(`[catálogo] ${source.name}: ${count} vagas atualizadas.`);
       successful++;
       results.push({ id: source.id, status: "OK", jobsFound: count });

@@ -1,5 +1,5 @@
 import { sources } from "../sources/index.js";
-import { collectIndeedScraper } from "../sources/indeed-scraper.js";
+import { collectIndeedScraper, type IndeedCheckpoint } from "../sources/indeed-scraper.js";
 
 const defaultGupyTerms = [
   "desenvolvimento de software", "administrativo", "vendas", "financeiro", "enfermagem",
@@ -19,8 +19,8 @@ export function configuredCatalogSources() {
       note: needsToken ? "Configure BRIGHTDATA_API_TOKEN no servidor."
         : needsActivation ? "Confirme a cota gratuita e habilite BRIGHTDATA_INDEED_SCRAPER_ENABLED no servidor."
         : indeed ? "Indeed Scraper API. Uma coleta compartilhada por dia." : adapter.note,
-      collect: (signal: AbortSignal) => indeed
-        ? collectIndeedScraper(process.env.BRIGHTDATA_API_TOKEN!.trim().replace(/^Bearer\s+/i, ""), signal)
+      collect: (signal: AbortSignal, checkpoint?: IndeedCheckpoint) => indeed
+        ? collectIndeedScraper(process.env.BRIGHTDATA_API_TOKEN!.trim().replace(/^Bearer\s+/i, ""), signal, checkpoint)
         : adapter.collect({ signal, strict: true, terms }),
     };
   });
