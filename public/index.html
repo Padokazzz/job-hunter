@@ -44,7 +44,7 @@
         <div class="grow"></div>
         <div class="global-search">
           <span class="si">🔍</span>
-          <input type="search" id="global-search" maxlength="160" aria-label="Buscar vagas" placeholder="Buscar vaga, empresa, stack…" />
+          <input type="search" id="global-search" maxlength="160" aria-label="Buscar vagas" placeholder="Buscar vaga, empresa ou tecnologia…" />
         </div>
         <label class="switch" title="Exibir anúncios escritos em inglês junto com os de português">
           <input type="checkbox" id="include-english" autocomplete="off" /> Incluir vagas em inglês
@@ -103,29 +103,29 @@
             </button>
             <div class="filters-body" id="filters-body">
               <div class="filters-grid">
-                <div><label>Score mínimo</label><input type="number" id="f-score" max="100" min="0" placeholder="0" /></div>
-                <div><label>Stack</label><input type="text" id="f-stack" maxlength="160" placeholder="node, react" /></div>
-                <div><label>Senioridade</label>
-                  <select id="f-seniority"><option value=""></option><option>JUNIOR</option><option>JUNIOR_PLENO</option><option>PLENO</option><option>SENIOR</option></select>
+                <div><label for="f-score">Aderência mínima</label><input type="number" id="f-score" max="100" min="0" placeholder="0" /></div>
+                <div><label for="f-stack">Tecnologias</label><input type="text" id="f-stack" maxlength="160" placeholder="node, react" /></div>
+                <div><label for="f-seniority">Senioridade</label>
+                  <select id="f-seniority"><option value="">Todas</option><option value="JUNIOR">Júnior</option><option value="JUNIOR_PLENO">Júnior / Pleno</option><option value="PLENO">Pleno</option><option value="SENIOR">Sênior</option></select>
                 </div>
-                <div><label>Modelo</label>
-                  <select id="f-workModel"><option value=""></option><option>REMOTE</option><option>HYBRID</option><option>ONSITE</option></select>
+                <div><label for="f-workModel">Modelo de trabalho</label>
+                  <select id="f-workModel"><option value="">Todos</option><option value="REMOTE">Remoto</option><option value="HYBRID">Híbrido</option><option value="ONSITE">Presencial</option></select>
                 </div>
-                <div><label>Localização</label><input type="text" id="f-location" maxlength="120" placeholder="São Paulo" /></div>
-                <div><label>Fonte</label><select id="f-source"><option value=""></option></select></div>
-                <div><label>Inglês exigido</label>
-                  <select id="f-english"><option value=""></option><option>NONE</option><option>TECHNICAL</option><option>INTERMEDIATE</option><option>ADVANCED</option></select>
+                <div><label for="f-location">Localização</label><input type="text" id="f-location" maxlength="120" placeholder="São Paulo" /></div>
+                <div><label for="f-source">Fonte</label><select id="f-source"><option value="">Todas</option></select></div>
+                <div><label for="f-english">Inglês exigido</label>
+                  <select id="f-english"><option value="">Todos</option><option value="NONE">Não exigido</option><option value="TECHNICAL">Técnico</option><option value="INTERMEDIATE">Intermediário</option><option value="ADVANCED">Avançado</option></select>
                 </div>
-                <div><label>Status</label>
+                <div><label for="f-status">Etapa</label>
                   <select id="f-status">
-                    <option value=""></option><option>NEW</option><option>REVIEWING</option><option>APPROVED</option>
-                    <option>APPLICATION_READY</option><option>APPLIED</option><option>INTERVIEW</option>
-                    <option>REJECTED</option><option>CLOSED</option>
+                    <option value="">Todas</option><option value="NEW">Nova</option><option value="REVIEWING">Em análise</option><option value="APPROVED">Aprovada</option>
+                    <option value="APPLICATION_READY">Preparada</option><option value="APPLIED">Candidatura enviada</option><option value="INTERVIEW">Entrevista</option><option value="OFFER">Proposta</option>
+                    <option value="REJECTED">Rejeitada</option><option value="CLOSED">Encerrada</option>
                   </select>
                 </div>
-                <div><label>Busca</label><input type="text" id="f-search" maxlength="160" placeholder="Cargo, empresa ou tecnologia" /></div>
-                <div><label>Empresa</label><select id="f-company"><option value=""></option></select></div>
-                <div class="chk"><label style="margin:0"><input type="checkbox" id="f-fav" /> Favoritadas</label></div>
+                <div><label for="f-search">Busca</label><input type="text" id="f-search" maxlength="160" placeholder="Cargo, empresa ou tecnologia" /></div>
+                <div><label for="f-company">Empresa</label><select id="f-company"><option value="">Todas</option></select></div>
+                <div class="chk"><label style="margin:0"><input type="checkbox" id="f-fav" /> Favoritas</label></div>
               </div>
               <div class="filters-actions">
                 <button class="primary" id="btn-search">Buscar</button>
@@ -141,11 +141,11 @@
             </select></label>
             <span class="result-line" id="jobs-count" role="status">—</span>
             <div class="grow"></div>
-            <label class="switch"><input type="checkbox" id="f-include-submitted" /> Incluir já candidatadas</label>
+            <label class="switch"><input type="checkbox" id="f-include-submitted" /> Incluir vagas com candidatura enviada</label>
             <label class="switch"><input type="checkbox" id="f-unavailable" /> Ver indisponíveis</label>
             <div class="chip-row" id="quick-chips">
               <button type="button" class="chip" data-q="fav" aria-pressed="false">Favoritas</button>
-              <button type="button" class="chip" data-q="new" aria-pressed="false">Não vistas</button>
+              <button type="button" class="chip" data-q="new" aria-pressed="false">Novas</button>
               <a class="chip" href="#applications?submitted=true">Candidaturas enviadas</a>
               <button type="button" class="chip" data-q="remote" aria-pressed="false">Remotas</button>
             </div>

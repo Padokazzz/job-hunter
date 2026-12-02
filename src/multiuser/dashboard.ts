@@ -290,7 +290,7 @@ export function dashboardRoutes(app: FastifyInstance) {
         create: { accountId, jobId, appliedAt: null, ...update } as Prisma.CatalogApplicationUncheckedCreateInput, update,
       });
       return { ok: true, status, favorited: saved.favorited, unavailable: saved.hidden,
-        applicationId: jobId, alreadySubmitted: Boolean(row?.appliedAt) };
+        applicationId: jobId, appliedAt: saved.appliedAt, alreadySubmitted: Boolean(row?.appliedAt) };
     }, { timeout: 15_000 });
     return result ?? reply.code(404).send({ error: "Vaga não encontrada." });
   });

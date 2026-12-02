@@ -416,20 +416,14 @@ function debounce(fn, ms) {
   let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
 }
 
-function renderJobs(start = 0) {
-  const body = $("#jobs-body");
-  const empty = $("#jobs-empty");
-  if (!jobsState.items.length) { body.innerHTML = ""; empty.style.display = "block"; return; }
-  empty.style.display = "none";
-  const html = jobsState.items.slice(start).map((j, index) => {
-    const idx = start + index;
-    const techs = techList(j);
-    const shown = techs.slice(0, 5);
-    const extra = techs.length - shown.length;
-    const pills = shown.map((t) => `<span class="pill sm">${esc(t)}</span>`).join("") +
-      (extra > 0 ? `<span class="pill sm muted">+${extra}</span>` : "");
-    return `
-    <tr data-idx="${idx}">
+function renderJobRow(j) {
+  const techs = techList(j);
+  const shown = techs.slice(0, 5);
+  const extra = techs.length - shown.length;
+  const pills = shown.map((t) => `<span class="pill sm">${esc(t)}</span>`).join("") +
+    (extra > 0 ? `<span class="pill sm muted">+${extra}</span>` : "");
+  return `
+    <tr data-job-id="${esc(j.id)}">
       <td class="title-cell">
         ${j.url ? `<a href="${safeLink(j.url)}" target="_blank" rel="noopener" class="job-link" title="Abrir vaga em nova aba">${esc(j.title || "")}</a>` : esc(j.title || "")}
         <div class="company"><span class="mobile-company">${esc(j.company || "")} · </span>${esc(j.location || "—")}${sourceLabels[j.sourceId] ? " · " + esc(sourceLabels[j.sourceId]) : ""}</div>
@@ -454,15 +448,21 @@ function renderJobs(start = 0) {
         </div>
       </td>
     </tr>`;
-  }).join("");
+}
+
+function renderJobs(start = 0) {
+  const body = $("#jobs-body");
+  $("#jobs-empty").style.display = jobsState.items.length ? "none" : "block";
+  const html = jobsState.items.slice(start).map(renderJobRow).join("");
   if (start) body.insertAdjacentHTML("beforeend", html);
   else body.innerHTML = html;
 }
 
 $("#jobs-body").addEventListener("click", (event) => {
-  const row = event.target.closest("tr[data-idx]");
+  const row = event.target.closest("tr[data-job-id]");
   if (!row || event.target.closest("a")) return;
-  const job = jobsState.items[Number(row.dataset.idx)];
+  const job = jobsState.items.find(({ id }) => id === row.dataset.jobId);
+  if (!job) return;
   const action = event.target.closest("[data-act]")?.dataset.act;
   if (action === "fav") {
     toggleFavQuick(job, row);
@@ -504,6 +504,41 @@ function updateLoadMore() {
   wrap.style.display = jobsState.items.length < jobsState.total ? "flex" : "none";
 }
 
+function updateJobsCount() {
+  $("#jobs-count").innerHTML = `<b>${jobsState.items.length}</b> de <b>${jobsState.total}</b> vagas`;
+}
+
+function applySubmittedJob(jobId, result) {
+  const index = jobsState.items.findIndex(({ id }) => id === jobId);
+  if (index < 0) return;
+  const job = jobsState.items[index];
+  const row = $("#jobs-body").querySelector(`tr[data-job-id="${CSS.escape(jobId)}"]`);
+  const { application, status, availability } = jobsState.filters;
+  const stillVisible = (!status || status === result.status) &&
+    (application === "all" || availability === "unavailable" || ["APPLIED", "INTERVIEW", "OFFER"].includes(status));
+
+  if (stillVisible) {
+    Object.assign(job, { status: result.status, submittedAt: result.appliedAt, submittedApplicationId: result.applicationId });
+    if (row) row.outerHTML = renderJobRow(job);
+    return;
+  }
+
+  const loadingMore = jobsState.loading;
+  if (loadingMore) {
+    jobsState.request?.abort();
+    jobsState.request = null;
+    jobsState.loading = false;
+  }
+  jobsState.items.splice(index, 1);
+  jobsState.offset = Math.max(0, jobsState.offset - 1);
+  jobsState.total = Math.max(0, jobsState.total - 1);
+  row?.remove();
+  $("#jobs-empty").style.display = jobsState.items.length ? "none" : "block";
+  updateJobsCount();
+  updateLoadMore();
+  if (loadingMore) loadJobs();
+}
+
 async function loadJobs({ reset = false } = {}) {
   if (jobsState.loading && !reset) return;
   jobsState.request?.abort();
@@ -534,8 +569,7 @@ async function loadJobs({ reset = false } = {}) {
     renderJobs(sentOffset);
     $("#btn-loadmore").hidden = false;
     updateLoadMore();
-    const shown = jobsState.items.length;
-    $("#jobs-count").innerHTML = `<b>${shown}</b> de <b>${jobsState.total}</b> vagas`;
+    updateJobsCount();
     if (reset) hideMsg();
   } catch (e) {
     if (jobsState.request !== request) return;
@@ -1108,7 +1142,7 @@ editorForm.addEventListener("submit", async (event) => {
       invalidate("/api/jobs/recent");
       toast(result.alreadySubmitted ? "Este envio já estava registrado" : "Envio registrado", "ok");
       if (currentJobId) closeDrawer();
-      if (currentPage() === "jobs") loadJobs({ reset: true });
+      if (currentPage() === "jobs") applySubmittedJob(item.id, result);
       else if (currentPage() === "dashboard") loadDashboard();
       else if (currentPage() === "applications") loadApplications(applicationsOffset);
     } else {
