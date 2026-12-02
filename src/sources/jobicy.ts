@@ -1,6 +1,6 @@
 import { parseDeadline } from "../jobs/deadline.js";
 import type { RawJob } from "../jobs/normalize.js";
-import type { SourceAdapter } from "./types.js";
+import { sourceTimeout, type CollectionOptions, type SourceAdapter } from "./types.js";
 import { logger } from "../shared/logger.js";
 
 // Jobicy: API publica de vagas 100% remotas (jobicy.com/api/v2/remote-jobs).
@@ -56,11 +56,10 @@ export class JobicySource implements SourceAdapter {
   readonly enabled = true;
   note = "API publica jobicy.com (vagas remotas). Sem auth.";
 
-  async collect(strict = false, signal?: AbortSignal): Promise<RawJob[]> {
+  async collect({ strict, signal }: CollectionOptions = {}): Promise<RawJob[]> {
     try {
-      const timeout = AbortSignal.timeout(20_000);
       const res = await fetch(API, {
-        headers: { "User-Agent": "job-hunter/0.1" }, signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
+        headers: { "User-Agent": "job-hunter/0.1" }, signal: sourceTimeout(signal, 20_000),
       });
       if (!res.ok) {
         if (strict) throw new Error(`HTTP ${res.status}`);
@@ -68,6 +67,7 @@ export class JobicySource implements SourceAdapter {
         return [];
       }
       const json = (await res.json()) as { jobs?: unknown[] };
+      if (strict && !Array.isArray(json.jobs)) throw new Error("Resposta de vagas inválida.");
       const jobs = (json.jobs ?? [])
         .map((x) => parseJobicyJob(x as Record<string, unknown>))
         .filter((j): j is RawJob => j !== null);

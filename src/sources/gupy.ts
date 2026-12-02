@@ -1,6 +1,6 @@
 import { parseDeadline } from "../jobs/deadline.js";
 import type { RawJob } from "../jobs/normalize.js";
-import type { SourceAdapter } from "./types.js";
+import type { CollectionOptions, SourceAdapter } from "./types.js";
 import { callGupyTool } from "../mcp/gupy-mcp-client.js";
 import { logger } from "../shared/logger.js";
 
@@ -65,24 +65,28 @@ export class GupySource implements SourceAdapter {
   readonly enabled = true;
   note = "Coleta via MCP oficial da Gupy (dados publicos, sem login).";
 
-  async collect(): Promise<RawJob[]> {
+  async collect({ strict, signal, terms }: CollectionOptions = {}): Promise<RawJob[]> {
     const results = new Map<string, RawJob>();
-    const LIMIT = 100;
+    const LIMIT = terms ? 30 : 100;
+    let successful = 0;
     const MAX_JOBS = 600;
-    for (const term of QUERIES) {
+    for (const term of terms ?? QUERIES) {
       if (results.size >= MAX_JOBS) break;
       let offset = 0;
-      for (let page = 0; page < 5; page++) {
+      for (let page = 0; page < (terms ? 1 : 5); page++) {
+        if (signal?.aborted) break;
         let data: Record<string, any>[] = [];
         try {
           const resp = (await callGupyTool("search_jobs", {
             term,
-            isRemote: true,
+            ...(terms ? {} : { isRemote: true }),
             limit: LIMIT,
             offset,
             sortBy: "relevance",
-          })) as { data?: { data?: Record<string, any>[] } } | null;
-          data = resp?.data?.data || [];
+          }, signal)) as { data?: { data?: Record<string, any>[] } } | null;
+          if (!Array.isArray(resp?.data?.data)) throw new Error("Resposta de vagas inválida.");
+          data = resp.data.data;
+          successful++;
         } catch (e) {
           logger.warn(`[gupy] erro na busca "${term}": ${(e as Error).message}`);
         }
@@ -94,6 +98,7 @@ export class GupySource implements SourceAdapter {
         offset += LIMIT;
       }
     }
+    if (strict && !successful) throw new Error("As buscas da Gupy falharam.");
     const jobs = [...results.values()];
     logger.info(`[gupy] ${jobs.length} vagas extraidas (MCP)`);
     return jobs;

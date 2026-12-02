@@ -1,17 +1,9 @@
 import "../shared/env.js";
 import { createHash } from "node:crypto";
 import { prisma } from "../shared/db.js";
-import { fetchJobicyStatuses, JobicySource } from "../sources/jobicy.js";
-import { parseGupyJob } from "../sources/gupy.js";
-import { callGupyTool } from "../mcp/gupy-mcp-client.js";
+import { fetchJobicyStatuses } from "../sources/jobicy.js";
+import { configuredCatalogSources } from "./catalog-sources.js";
 import { normalize, type RawJob } from "../jobs/normalize.js";
-
-async function collectGupy(term: string, signal: AbortSignal) {
-  const response = await callGupyTool("search_jobs", { term, limit: 50, sortBy: "relevance" }, signal) as
-    { data?: { data?: Record<string, unknown>[] } } | null;
-  if (!Array.isArray(response?.data?.data)) throw new Error("Resposta inválida da Gupy.");
-  return response.data.data.map(parseGupyJob).filter((job) => job !== null);
-}
 
 async function saveCatalog(jobs: RawJob[], lastSeenAt: Date) {
   const records = new Map<string, import("@prisma/client").Prisma.CatalogJobCreateManyInput>();
@@ -75,25 +67,23 @@ const collectionLimitMs = 3 * 60_000;
 
 async function collect() {
   const signal = AbortSignal.timeout(collectionLimitMs);
-  const terms = (process.env.CATALOG_GUPY_TERMS ?? "").split(",").map((term) => term.trim()).filter(Boolean);
-  const sources = [
-    { name: "Jobicy", fetch: () => new JobicySource().collect(true, signal) },
-    ...[...new Set(terms)].map((term) => ({ name: `Gupy / ${term}`, fetch: () => collectGupy(term, signal) })),
-  ];
+  const sources = configuredCatalogSources().filter((source) => source.enabled);
   const lastSeenAt = new Date();
-  let successful = 0;
   const results: { id: string; status: string; jobsFound: number }[] = [];
-  for (const source of sources) {
-    if (signal.aborted) break;
+  let successful = 0;
+  // Fontes independentes usam I/O em paralelo, mas as gravações usam o pool em série.
+  const sourceSignal = AbortSignal.any([signal, AbortSignal.timeout(110_000)]);
+  const fetched = await Promise.allSettled(sources.map((source) => source.collect(sourceSignal)));
+  for (const [index, source] of sources.entries()) {
+    const result = fetched[index];
     try {
-      const jobs = await source.fetch();
-      signal.throwIfAborted();
-      const count = await saveCatalog(jobs, lastSeenAt);
+      if (result?.status !== "fulfilled") throw result?.reason;
+      const count = await saveCatalog(result.value, lastSeenAt);
       console.log(`[catálogo] ${source.name}: ${count} vagas atualizadas.`);
       successful++;
-      results.push({ id: source.name === "Jobicy" ? "jobicy" : "gupy", status: "OK", jobsFound: count });
+      results.push({ id: source.id, status: "OK", jobsFound: count });
     } catch (error) {
-      results.push({ id: source.name === "Jobicy" ? "jobicy" : "gupy", status: "ERROR", jobsFound: 0 });
+      results.push({ id: source.id, status: "ERROR", jobsFound: 0 });
       console.error(`[catálogo] ${source.name}: falha na coleta.`, error instanceof Error ? error.name : "");
     }
   }

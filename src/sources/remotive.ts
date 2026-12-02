@@ -1,5 +1,5 @@
 import type { RawJob } from "../jobs/normalize.js";
-import type { SourceAdapter } from "./types.js";
+import { sourceTimeout, type CollectionOptions, type SourceAdapter } from "./types.js";
 import { logger } from "../shared/logger.js";
 
 // Remotive: API publica de vagas 100% remotas (remotive.com/api/remote-jobs).
@@ -43,20 +43,23 @@ export class RemotiveSource implements SourceAdapter {
   readonly enabled = true;
   note = "API publica remotive.com (vagas remotas). Sem auth.";
 
-  async collect(): Promise<RawJob[]> {
+  async collect({ strict, signal }: CollectionOptions = {}): Promise<RawJob[]> {
     try {
-      const res = await fetch(API, { headers: { "User-Agent": "job-hunter/0.1" } });
+      const res = await fetch(API, { signal: sourceTimeout(signal), headers: { "User-Agent": "job-hunter/0.1" } });
       if (!res.ok) {
+        if (strict) throw new Error(`Remotive HTTP ${res.status}`);
         logger.warn(`[remotive] HTTP ${res.status}`);
         return [];
       }
       const json = (await res.json()) as { jobs?: unknown[] };
-      const jobs = (json.jobs ?? [])
+      if (strict && !Array.isArray(json.jobs)) throw new Error("Resposta de vagas inválida.");
+      const jobs = (json.jobs ?? []).slice(0, 150)
         .map((x) => parseRemotiveJob(x as Record<string, unknown>))
         .filter((j): j is RawJob => j !== null);
       logger.info(`[remotive] ${jobs.length} vagas`);
       return jobs;
     } catch (e) {
+      if (strict) throw e;
       logger.error(`[remotive] erro: ${(e as Error).message}`);
       return [];
     }

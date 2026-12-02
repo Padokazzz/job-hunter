@@ -11,6 +11,7 @@ import { encryptResumes } from "./resume-encryption.js";
 import { googleEnabled, googleRoutes } from "./google.js";
 import { dashboardRoutes } from "./dashboard.js";
 import { resumeRoutes } from "./resumes.js";
+import { publicJobsRoutes } from "./public-jobs.js";
 
 const port = Number(process.env.PORT ?? process.env.DASHBOARD_PORT ?? 3000);
 const origin = new URL(process.env.PUBLIC_ORIGIN ?? process.env.RENDER_EXTERNAL_URL ?? `http://localhost:${port}`);
@@ -253,6 +254,8 @@ declare module "fastify" {
     accountEmail: string;
   }
 }
+
+publicJobsRoutes(app);
 
 app.get("/healthz", async () => ({ ok: true }));
 

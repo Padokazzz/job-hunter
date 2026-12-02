@@ -1,5 +1,5 @@
 import type { RawJob } from "../jobs/normalize.js";
-import type { SourceAdapter } from "./types.js";
+import { sourceTimeout, type CollectionOptions, type SourceAdapter } from "./types.js";
 import { logger } from "../shared/logger.js";
 
 // Coletor dedicado do Programathor (portal BR de vagas de tecnologia).
@@ -81,7 +81,7 @@ export class ProgramathorSource implements SourceAdapter {
   readonly enabled = true;
   note = "Coletor HTML dedicado do Programathor (BR) com paginacao.";
 
-  async collect(): Promise<RawJob[]> {
+  async collect({ strict, signal }: CollectionOptions = {}): Promise<RawJob[]> {
     const jobs: RawJob[] = [];
     const seen = new Set<string>();
     const maxPages = 5;
@@ -90,9 +90,11 @@ export class ProgramathorSource implements SourceAdapter {
       const url = `${BASE}/jobs${page > 1 ? `?page=${page}` : ""}`;
       logger.info(`[programathor] buscando ${url}`);
       const res = await fetch(url, {
+        signal: sourceTimeout(signal),
         headers: { "User-Agent": "Mozilla/5.0 (compatible; JobHunterBot/1.0)" },
       });
       if (!res.ok) {
+        if (strict && page === 1) throw new Error(`Programathor HTTP ${res.status}`);
         logger.warn(`[programathor] HTTP ${res.status} na pagina ${page}`);
         break;
       }

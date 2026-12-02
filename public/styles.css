@@ -624,3 +624,7 @@ thead th[data-sort] { cursor: pointer; }
 
 .toolbar-action { white-space: nowrap; min-height: 34px; padding: 0.35rem 0.65rem; }
 #collection-progress { margin: 0.25rem 0 0.75rem; }
+
+.public-jobs { max-width: 60rem; margin: 2rem auto; padding: 0 1rem; }
+.public-jobs > p, .public-jobs article { margin: 0.75rem 0; }
+.public-jobs details { margin-top: 0.5rem; }

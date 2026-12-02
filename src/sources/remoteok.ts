@@ -1,5 +1,5 @@
 import type { RawJob } from "../jobs/normalize.js";
-import type { SourceAdapter } from "./types.js";
+import { sourceTimeout, type CollectionOptions, type SourceAdapter } from "./types.js";
 import { logger } from "../shared/logger.js";
 
 // RemoteOK expoe uma API publica (sem autenticacao) de vagas remotas.
@@ -19,12 +19,13 @@ function stripHtml(html: string): string {
 
 export class RemoteOkSource implements SourceAdapter {
   readonly id = "remoteok";
-  readonly name = "RemoteOK";
+  readonly name = "Remote OK";
   readonly enabled = true;
 
-  async collect(): Promise<RawJob[]> {
+  async collect({ strict, signal }: CollectionOptions = {}): Promise<RawJob[]> {
     logger.info(`[remoteok] buscando vagas em ${API_URL}`);
     const res = await fetch(API_URL, {
+      signal: sourceTimeout(signal),
       headers: {
         // RemoteOK exige User-Agent, senao retorna 403.
         "User-Agent": "job-hunter-bot/0.1 (+https://github.com/local)",
@@ -33,6 +34,7 @@ export class RemoteOkSource implements SourceAdapter {
     });
 
     if (!res.ok) {
+      if (strict) throw new Error(`Remote OK HTTP ${res.status}`);
       logger.error(`[remoteok] falha na requisicao: ${res.status} ${res.statusText}`);
       return [];
     }
@@ -46,6 +48,7 @@ export class RemoteOkSource implements SourceAdapter {
       if (typeof position !== "string") continue; // pula objeto de metadata
 
       const id = String(item["id"] ?? "");
+      if (!id) continue;
       const slug = typeof item["slug"] === "string" ? (item["slug"] as string) : "";
       const company = typeof item["company"] === "string" ? (item["company"] as string) : "Desconhecida";
       const description = typeof item["description"] === "string" ? stripHtml(item["description"] as string) : "";

@@ -6,6 +6,7 @@ import { detectPostingLanguage } from "../jobs/posting-language.js";
 import { analyzeTechnologyGaps } from "../jobs/technology-gaps.js";
 import { generateApplicationForResume } from "../applications/generate.js";
 import { catalogRecentSince } from "./catalog.js";
+import { configuredCatalogSources } from "./catalog-sources.js";
 import { catalogScorer } from "./match.js";
 import { activeProfile } from "./resumes.js";
 import { encryptResumes, seal, unseal } from "./resume-encryption.js";
@@ -373,13 +374,12 @@ export function dashboardRoutes(app: FastifyInstance) {
 
   app.get("/sources", async () => {
     const runs = await prisma.catalogRun.findMany({ take: 20, orderBy: { finishedAt: "desc" } });
-    return [{ id: "jobicy", name: "Jobicy", enabled: true }, {
-      id: "gupy", name: "Gupy", enabled: Boolean(process.env.CATALOG_GUPY_TERMS?.trim()),
-    }].map((source) => {
+    return configuredCatalogSources().map(({ id, name, enabled, note }) => {
+      const source = { id, name, enabled, note };
       const run = runs.find((item) => sourceResults(item.sources).some(({ id }) => id === source.id));
       const results = run ? sourceResults(run.sources).filter(({ id }) => id === source.id) : [];
       const failed = results.filter(({ status }) => status === "ERROR").length;
-      const status = !results.length ? "IDLE" : !failed ? "OK" : failed < results.length ? "PARTIAL" : "ERROR";
+      const status = !enabled ? "INACTIVE" : !results.length ? "IDLE" : !failed ? "OK" : failed < results.length ? "PARTIAL" : "ERROR";
       return { ...source, status, lastRunAt: run?.finishedAt, lastRun: { status,
         jobsFound: results.reduce((sum, r) => sum + r.jobsFound, 0), error: failed ? "Uma ou mais consultas falharam." : null } };
     });
