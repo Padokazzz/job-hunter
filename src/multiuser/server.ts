@@ -14,7 +14,9 @@ import { resumeRoutes } from "./resumes.js";
 import { publicJobsRoutes } from "./public-jobs.js";
 
 const port = Number(process.env.PORT ?? process.env.DASHBOARD_PORT ?? 3000);
-const origin = new URL(process.env.PUBLIC_ORIGIN ?? process.env.RENDER_EXTERNAL_URL ?? `http://localhost:${port}`);
+const renderUrl = process.env.RENDER_EXTERNAL_URL;
+const origin = new URL(process.env.PUBLIC_ORIGIN ?? renderUrl ?? `http://localhost:${port}`);
+const renderHost = renderUrl ? new URL(renderUrl).host : null;
 const secure = origin.protocol === "https:";
 const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname);
 if ((!secure && (!loopback || origin.protocol !== "http:")) || origin.href !== origin.origin + "/") {
@@ -39,6 +41,12 @@ app.addHook("onRequest", async (req, reply) => {
   reply.header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   if (secure) reply.header("Strict-Transport-Security", "max-age=31536000");
   const host = req.headers.host;
+  if (req.url !== "/healthz" && host && host === renderHost && host !== origin.host &&
+      (req.method === "GET" || req.method === "HEAD")) {
+    // Mantém o destino na origem configurada mesmo quando o caminho começa com //.
+    const path = req.url.startsWith("/") ? req.url : "/";
+    return reply.header("Cache-Control", "no-store").redirect(origin.origin + path, 308);
+  }
   if (req.url !== "/healthz" && host !== origin.host && !(!secure && loopback && host === `127.0.0.1:${port}`)) {
     return reply.code(421).send({ error: "Endereço inválido." });
   }
