@@ -117,7 +117,7 @@ export function resumeRoutes(app: FastifyInstance) {
           });
           if (excess.length) await tx.accountResumeVersion.deleteMany({ where: { accountId, id: { in: excess.map(({ id }) => id) } } });
         }, { timeout: 15_000 });
-        const collection = await startCollection().then(({ state }) => state).catch(() => ({ status: "FAILED" }));
+        const collection = await startCollection(accountId).then(({ state }) => state).catch(() => ({ status: "FAILED" }));
         return { ok: true, collection };
       } finally {
         inFlight--;

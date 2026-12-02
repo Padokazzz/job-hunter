@@ -133,6 +133,7 @@ model Account {
   id           String           @id @default(cuid())
   email        String           @unique
   passwordHash String?
+  indeedCollection Json?
   sessions     AccountSession[]
   resume       AccountResume?
   applications CatalogApplication[]
