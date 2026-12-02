@@ -14,7 +14,12 @@ import { resumeRoutes } from "./resumes.js";
 import { publicJobsRoutes } from "./public-jobs.js";
 
 const port = Number(process.env.PORT ?? process.env.DASHBOARD_PORT ?? 3000);
-const origin = new URL(process.env.PUBLIC_ORIGIN ?? process.env.RENDER_EXTERNAL_URL ?? `http://localhost:${port}`);
+const renderUrl = process.env.RENDER_EXTERNAL_URL;
+const renderHost = renderUrl ? new URL(renderUrl).host : null;
+// Serviços criados manualmente no Render não recebem as variáveis do Blueprint.
+const defaultPublicOrigin = renderHost === "job-hunter-2zyx.onrender.com"
+  ? "https://jobhunter.thecodefy.com" : renderUrl;
+const origin = new URL(process.env.PUBLIC_ORIGIN ?? defaultPublicOrigin ?? `http://localhost:${port}`);
 const secure = origin.protocol === "https:";
 const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname);
 if ((!secure && (!loopback || origin.protocol !== "http:")) || origin.href !== origin.origin + "/") {
@@ -39,6 +44,12 @@ app.addHook("onRequest", async (req, reply) => {
   reply.header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   if (secure) reply.header("Strict-Transport-Security", "max-age=31536000");
   const host = req.headers.host;
+  if (req.url !== "/healthz" && host && host === renderHost && host !== origin.host &&
+      (req.method === "GET" || req.method === "HEAD")) {
+    // Mantém o destino na origem configurada mesmo quando o caminho começa com //.
+    const path = req.url.startsWith("/") ? req.url : "/";
+    return reply.header("Cache-Control", "no-store").redirect(origin.origin + path, 308);
+  }
   if (req.url !== "/healthz" && host !== origin.host && !(!secure && loopback && host === `127.0.0.1:${port}`)) {
     return reply.code(421).send({ error: "Endereço inválido." });
   }
@@ -130,6 +141,7 @@ app.get("/painel", async (req, reply) => {
 for (const [url, file] of [
   ["/app.js", "app.js"], ["/styles.css", "styles.css"],
   ["/conta.js", "multiuser/app.js"], ["/conta.css", "multiuser/styles.css"],
+  ["/job-hunter-logo.png", "job-hunter-logo.png"], ["/job-hunter-icon.png", "job-hunter-icon.png"],
 ] as const) {
   app.get(url, async (_req, reply) => reply.sendFile(file));
 }
