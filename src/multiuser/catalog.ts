@@ -1,6 +1,7 @@
 import "../shared/env.js";
 import { createHash } from "node:crypto";
 import { prisma } from "../shared/db.js";
+import { IndeedCollectionError } from "../sources/indeed.js";
 import { fetchJobicyStatuses } from "../sources/jobicy.js";
 import { configuredCatalogSources } from "./catalog-sources.js";
 import { normalize, type RawJob } from "../jobs/normalize.js";
@@ -69,7 +70,7 @@ async function collect() {
   const signal = AbortSignal.timeout(collectionLimitMs);
   const sources = configuredCatalogSources().filter((source) => source.enabled);
   const lastSeenAt = new Date();
-  const results: { id: string; status: string; jobsFound: number }[] = [];
+  const results: { id: string; status: string; jobsFound: number; error?: string }[] = [];
   let successful = 0;
   // Fontes independentes usam I/O em paralelo, mas as gravações usam o pool em série.
   const sourceSignal = AbortSignal.any([signal, AbortSignal.timeout(110_000)]);
@@ -83,8 +84,9 @@ async function collect() {
       successful++;
       results.push({ id: source.id, status: "OK", jobsFound: count });
     } catch (error) {
-      results.push({ id: source.id, status: "ERROR", jobsFound: 0 });
-      console.error(`[catálogo] ${source.name}: falha na coleta.`, error instanceof Error ? error.name : "");
+      const message = error instanceof IndeedCollectionError ? error.message : undefined;
+      results.push({ id: source.id, status: "ERROR", jobsFound: 0, ...(message ? { error: message } : {}) });
+      console.error(`[catálogo] ${source.name}: falha na coleta.`, message ?? (error instanceof Error ? error.name : ""));
     }
   }
   const statusSynced = await syncJobicyStatus(signal, lastSeenAt).then(() => true).catch(() => {

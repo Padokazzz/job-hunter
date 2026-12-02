@@ -5,7 +5,7 @@ if (key && !/^AIza[\w-]{35}$/.test(key)) {
 
 export const managedAuth = Boolean(key);
 
-type Endpoint = "signInWithIdp" | "signUp" | "signInWithPassword" | "lookup" | "sendOobCode";
+type Endpoint = "signInWithIdp" | "signUp" | "signInWithPassword" | "lookup" | "sendOobCode" | "resetPassword";
 interface Identity {
   localId?: string;
   email?: string;
@@ -13,6 +13,8 @@ interface Identity {
 }
 interface FirebaseResponse {
   needConfirmation?: boolean;
+  email?: string;
+  requestType?: string;
   idToken?: string;
   users?: Identity[];
   error?: { message?: string; details?: { reason?: string }[] };
@@ -23,13 +25,16 @@ async function request(endpoint: Endpoint, body: Record<string, unknown>) {
   url.searchParams.set("key", key!);
   const response = await fetch(url, {
     method: "POST", redirect: "error", signal: AbortSignal.timeout(8000),
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "X-Firebase-Locale": "pt-BR" },
     body: JSON.stringify(body),
   });
   const result = await response.json() as FirebaseResponse;
   const reason = /^([A-Z][A-Z_]+)(?:$|[ :])/.exec(result.error?.message ?? "")?.[1];
   const detail = result.error?.details?.find(({ reason }) => /^[A-Z_]+$/.test(reason ?? ""))?.reason;
   if (response.ok) return { status: response.status, result, reason };
+  if (body.requestType === "PASSWORD_RESET" && ["EMAIL_NOT_FOUND", "USER_NOT_FOUND", "USER_DISABLED"].includes(reason ?? "")) {
+    return { status: 202, result, reason };
+  }
   let failure: { status: number; code: string } | undefined;
   if (response.status === 429 || reason === "TOO_MANY_ATTEMPTS_TRY_LATER" || reason === "QUOTA_EXCEEDED") {
     failure = { status: 429, code: "RATE_LIMITED" };
@@ -82,4 +87,19 @@ export async function firebaseGoogleIdentity(idToken: string, requestUri: string
   const user = account.result.users?.[0];
   if (account.status !== 200 || user?.emailVerified !== true || !user.email || !user.localId) return null;
   return { localId: user.localId, email: user.email.toLowerCase() };
+}
+
+
+export async function requestPasswordReset(email: string) {
+  const { status } = await request("sendOobCode", { requestType: "PASSWORD_RESET", email });
+  return status === 200 || status === 202 ? 202 : status;
+}
+
+export async function resetPasswordWithCode(oobCode: string, newPassword?: string) {
+  const payload = newPassword === undefined ? { oobCode } : { oobCode, newPassword };
+  const { status, code, result } = await request("resetPassword", payload);
+  if (status !== 200) return { status, code };
+  const email = result.email?.trim().toLowerCase();
+  if (!email || result.requestType !== "PASSWORD_RESET") return { status: 400 };
+  return { status: 200, email };
 }

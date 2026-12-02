@@ -16,7 +16,9 @@ if (registration) {
   byId("switch-link").href = "/login";
 }
 
-if (new URLSearchParams(location.search).has("google")) {
+const params = new URLSearchParams(location.search);
+if (params.get("senha") === "atualizada") feedback.textContent = "Senha atualizada. Entre com a nova senha.";
+if (params.has("google")) {
   feedback.textContent = "A entrada com Google não foi concluída. Tente novamente ou entre com e-mail.";
 }
 
@@ -25,6 +27,7 @@ try {
   if (!response.ok) throw new Error();
   const { emailConfirmation, googleEnabled } = await response.json();
   byId("resend").hidden = registration || !emailConfirmation;
+  byId("forgot-password").hidden = registration || !emailConfirmation;
   byId("google").hidden = !googleEnabled;
 } catch {
   feedback.textContent = "Não foi possível consultar os métodos de entrada.";

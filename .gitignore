@@ -9,3 +9,11 @@ node_modules/
 dist/
 uploads/
 curriculo/
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+service-account*.json
+candidate.local.ts

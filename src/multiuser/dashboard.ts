@@ -78,7 +78,19 @@ function toJob(job: CatalogJob, match: ReturnType<ReturnType<typeof catalogScore
 
 const applicants = (accountId: string) => ({ applications: { where: { accountId }, take: 1 } });
 type JobQuery = Record<string, string>;
-const queryFor = (req: { query: unknown }) => (req.query ?? {}) as JobQuery;
+const queryLimits: Record<string, number> = { search: 160, stack: 160, location: 120, company: 300 };
+function queryFor(req: { query: unknown }) {
+  const fields = Object.entries((req.query ?? {}) as Record<string, unknown>);
+  if (fields.length > 25 || fields.some(([name, value]) =>
+    typeof value !== "string" || value.length > (Object.hasOwn(queryLimits, name) ? queryLimits[name]! : 128))) {
+    throw Object.assign(new Error("Filtros inválidos."), { statusCode: 400, code: "INVALID_FILTERS" });
+  }
+  const query = Object.fromEntries(fields) as JobQuery;
+  if (query.scoreMin && (!/^\d{1,3}$/.test(query.scoreMin) || Number(query.scoreMin) > 100)) {
+    throw Object.assign(new Error("Pontuação fora do intervalo."), { statusCode: 400, code: "INVALID_FILTERS" });
+  }
+  return query;
+}
 const textTerms = (value?: string) => typeof value === "string" ? value.toLowerCase().trim().split(/\s+/).slice(0, 12) : [];
 const countBy = (items: string[]) => Object.fromEntries([...items.reduce((map, key) =>
   map.set(key, (map.get(key) ?? 0) + 1), new Map<string, number>())]);
@@ -220,7 +232,7 @@ export function dashboardRoutes(app: FastifyInstance) {
     };
   });
 
-  app.post<{ Params: { id: string } }>("/jobs/:id/action", async (req, reply) => {
+  app.post<{ Params: { id: string } }>("/jobs/:id/action", { bodyLimit: 24 * 1024 }, async (req, reply) => {
     const jobId = req.params.id;
     const accountId = req.accountId;
     const { action, value } = (req.body ?? {}) as { action?: string; value?: unknown };
@@ -241,7 +253,7 @@ export function dashboardRoutes(app: FastifyInstance) {
       !Number.isFinite(+appliedAt) || +appliedAt > Date.now() + 86_400_000 || (submission.channel?.length ?? 0) > 80 ||
       (submission.confirmationUrl && !validLink(submission.confirmationUrl.trim()))
     )) return reply.code(400).send({ error: "Confira a data, o canal e o link de confirmação." });
-    if (action === "notes" && (typeof value !== "string" || value.length > 3000)) {
+    if (action === "notes" && (typeof value !== "string" || value.length > 3000 || value.includes("\0"))) {
       return reply.code(400).send({ error: "As anotações devem ter até 3000 caracteres." });
     }
     const result = await prisma.$transaction(async (tx) => {
@@ -322,7 +334,7 @@ export function dashboardRoutes(app: FastifyInstance) {
   app.patch<{ Params: { id: string } }>("/applications/:id/follow-up", async (req, reply) => {
     const { id } = req.params;
     const { nextAction, followUpOn } = (req.body ?? {}) as { nextAction?: string; followUpOn?: string };
-    if (typeof nextAction !== "string" || nextAction.trim().length > 200 || typeof followUpOn !== "string" ||
+    if (typeof nextAction !== "string" || nextAction.trim().length > 200 || nextAction.includes("\0") || typeof followUpOn !== "string" ||
         (followUpOn && !dateInput(followUpOn))) {
       return reply.code(400).send({ error: "Informe uma ação de até 200 caracteres e uma data válida." });
     }
@@ -381,7 +393,7 @@ export function dashboardRoutes(app: FastifyInstance) {
       const failed = results.filter(({ status }) => status === "ERROR").length;
       const status = !enabled ? "INACTIVE" : !results.length ? "IDLE" : !failed ? "OK" : failed < results.length ? "PARTIAL" : "ERROR";
       return { ...source, status, lastRunAt: run?.finishedAt, lastRun: { status,
-        jobsFound: results.reduce((sum, r) => sum + r.jobsFound, 0), error: failed ? "Uma ou mais consultas falharam." : null } };
+        jobsFound: results.reduce((sum, r) => sum + r.jobsFound, 0), error: results.find((result) => result.error)?.error ?? (failed ? "Uma ou mais consultas falharam." : null) } };
     });
   });
 
@@ -401,7 +413,7 @@ export function dashboardRoutes(app: FastifyInstance) {
 }
 
 function sourceResults(value: Prisma.JsonValue) {
-  return (Array.isArray(value) ? value : []) as { id: string; status: string; jobsFound: number }[];
+  return (Array.isArray(value) ? value : []) as { id: string; status: string; jobsFound: number; error?: string }[];
 }
 
 async function dailyReports() {

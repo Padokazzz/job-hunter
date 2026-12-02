@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Job Hunter</title>
   <link rel="icon" type="image/png" sizes="32x32" href="/job-hunter-icon.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/job-hunter-home-180.png">
+  <link rel="manifest" href="/site.webmanifest">
   <link rel="stylesheet" href="/styles.css?v=marca" />
 </head>
 <body>
@@ -42,7 +44,7 @@
         <div class="grow"></div>
         <div class="global-search">
           <span class="si">🔍</span>
-          <input type="search" id="global-search" aria-label="Buscar vagas" placeholder="Buscar vaga, empresa, stack…" />
+          <input type="search" id="global-search" maxlength="160" aria-label="Buscar vagas" placeholder="Buscar vaga, empresa, stack…" />
         </div>
         <label class="switch" title="Exibir anúncios escritos em inglês junto com os de português">
           <input type="checkbox" id="include-english" autocomplete="off" /> Incluir vagas em inglês
@@ -101,15 +103,15 @@
             </button>
             <div class="filters-body" id="filters-body">
               <div class="filters-grid">
-                <div><label>Score mínimo</label><input type="number" id="f-score" min="0" placeholder="0" /></div>
-                <div><label>Stack</label><input type="text" id="f-stack" placeholder="node, react" /></div>
+                <div><label>Score mínimo</label><input type="number" id="f-score" max="100" min="0" placeholder="0" /></div>
+                <div><label>Stack</label><input type="text" id="f-stack" maxlength="160" placeholder="node, react" /></div>
                 <div><label>Senioridade</label>
                   <select id="f-seniority"><option value=""></option><option>JUNIOR</option><option>JUNIOR_PLENO</option><option>PLENO</option><option>SENIOR</option></select>
                 </div>
                 <div><label>Modelo</label>
                   <select id="f-workModel"><option value=""></option><option>REMOTE</option><option>HYBRID</option><option>ONSITE</option></select>
                 </div>
-                <div><label>Localização</label><input type="text" id="f-location" placeholder="São Paulo" /></div>
+                <div><label>Localização</label><input type="text" id="f-location" maxlength="120" placeholder="São Paulo" /></div>
                 <div><label>Fonte</label><select id="f-source"><option value=""></option></select></div>
                 <div><label>Inglês exigido</label>
                   <select id="f-english"><option value=""></option><option>NONE</option><option>TECHNICAL</option><option>INTERMEDIATE</option><option>ADVANCED</option></select>
@@ -121,7 +123,7 @@
                     <option>REJECTED</option><option>CLOSED</option>
                   </select>
                 </div>
-                <div><label>Busca</label><input type="text" id="f-search" placeholder="Cargo, empresa ou tecnologia" /></div>
+                <div><label>Busca</label><input type="text" id="f-search" maxlength="160" placeholder="Cargo, empresa ou tecnologia" /></div>
                 <div><label>Empresa</label><select id="f-company"><option value=""></option></select></div>
                 <div class="chk"><label style="margin:0"><input type="checkbox" id="f-fav" /> Favoritadas</label></div>
               </div>
@@ -305,7 +307,7 @@
         </section>
         <section>
           <h4>Notas</h4>
-          <textarea id="m-notes" placeholder="Anotações…"></textarea>
+          <textarea id="m-notes" maxlength="3000" placeholder="Anotações…"></textarea>
           <div class="notes"><button class="primary" id="m-save-notes">Salvar</button> <span id="m-notes-msg" class="muted"></span></div>
         </section>
         <section id="m-application" style="display:none">

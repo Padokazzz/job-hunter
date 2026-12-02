@@ -161,7 +161,7 @@ docker compose up --build -d
 
 Abra [o painel local](http://localhost:3000). Veja os logs com `docker compose logs -f dashboard scheduler`. Para executar uma atualização manual, use `docker compose --profile run-bot run --rm bot`.
 
-Para expor o painel, use um proxy HTTPS com `PUBLIC_ORIGIN` igual à origem pública e preserve o cabeçalho `Host`. Mantenha a porta interna em loopback, aplique limites de requisição por cliente no proxy e configure backup com acesso restrito, incluindo os PDFs. O limite de login da aplicação é local ao processo e usa o endereço da conexão. Atrás de proxy, clientes podem compartilhar esse limite.
+Para expor o painel, use um proxy HTTPS com `PUBLIC_ORIGIN` igual à origem pública e preserve o cabeçalho `Host`. Mantenha a porta interna em loopback, aplique limites de requisição por cliente no proxy e configure backup com acesso restrito, incluindo os PDFs. O limite de autenticação é de 20 tentativas por IP e o de login é de 5 por conta em 15 minutos. No Render, o IP vem do cabeçalho gerenciado pela borda. Os contadores são locais ao processo e reiniciam junto com o serviço. A recuperação limita o envio a um e-mail por endereço a cada minuto.
 
 Ao usar Supabase, desabilite a Data API para este banco dedicado ou restrinja o acesso às tabelas antes de executar `npm run db:push`. A conexão Prisma deve usar um papel de servidor e suas credenciais devem ficar no backend. Para instalações existentes, mantenha um backup antes de aplicar mudanças de schema.
 
@@ -175,7 +175,7 @@ As principais variáveis documentadas no projeto incluem:
 | `CANDIDATE_EMAIL` | Email utilizado na preparação de materiais. |
 | `POSTGRES_PASSWORD` | Senha do PostgreSQL. |
 | `DASHBOARD_PORT` | Porta publicada pelo dashboard. |
-| `BRIGHTDATA_API_TOKEN` | Credencial opcional para a integração com Indeed. |
+| `BRIGHTDATA_API_TOKEN` | Token da API Bright Data com acesso ao MCP. O Indeed usa `web_fetch` e consulta de busca pública como alternativa. |
 | `OPENAI_API_KEY` | Variável reservada. O ranking atual é determinístico. |
 | `AUTO_PREPARE` | Habilita a preparação automática segundo as regras configuradas. |
 | `DATABASE_URL` | String de conexão com o banco. |
@@ -267,6 +267,10 @@ MIT
 Custos dependem de manter Render e Neon no plano Free e Firebase no Spark. Os serviços podem pausar ou atingir suas franquias. O Firebase limita os envios de e-mail e exige o plano Blaze para SMS real. Nesse deploy a coleta ocorre por upload ou pelo botão do site. O agendamento periódico continua disponível pelo Docker.
 
 O PDF, o nome do arquivo e o texto extraído são criptografados pelo aplicativo. O e-mail continua armazenado para identificação da conta. O piloto usa um banco novo. Caso já existam usuários no modo local ou no cadastro anterior, planeje a migração antes de apontar o novo provedor para um banco que já contém dados.
+
+### Recuperação de senha
+
+Na tela de login, **Esqueci minha senha** solicita o e-mail nativo do Firebase. A mensagem inclui um link com código de uso único. A pessoa pode copiar o link inteiro ou o código para **Recuperar senha**, validar o código e informar a nova senha. O site usa a chave Firebase já configurada e não precisa de SMTP próprio. Quando a troca é concluída pelo Job Hunter, as sessões do painel são encerradas.
 
 ### Entrada pelo Google
 

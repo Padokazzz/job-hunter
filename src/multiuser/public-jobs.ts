@@ -34,7 +34,7 @@ export function publicJobsRoutes(app: FastifyInstance) {
     ].filter(Boolean).join(" · ");
     return reply.type("text/html; charset=utf-8").header("Cache-Control", "public, max-age=60").send(`<!doctype html>
       <html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-      <title>Vagas da Remotive · Job Hunter</title><link rel="icon" type="image/png" sizes="32x32" href="/job-hunter-icon.png"><link rel="stylesheet" href="/styles.css"></head>
+      <title>Vagas da Remotive · Job Hunter</title><link rel="icon" type="image/png" sizes="32x32" href="/job-hunter-icon.png"><link rel="apple-touch-icon" sizes="180x180" href="/job-hunter-home-180.png"><link rel="manifest" href="/site.webmanifest"><link rel="stylesheet" href="/styles.css"></head>
       <body><main class="public-jobs"><h1>Vagas da Remotive</h1><p>Fonte: <a href="https://remotive.com/remote-jobs">Remotive</a></p>
       ${items.length ? items.join("") : "<p>Nenhuma vaga disponível no momento.</p>"}
       ${nav ? `<nav aria-label="Páginas">${nav}</nav>` : ""}</main></body></html>`);
