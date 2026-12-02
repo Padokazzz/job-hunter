@@ -67,45 +67,58 @@ const cooldownMs = 5 * 60_000;
 const collectionLimitMs = 3 * 60_000;
 const indeedQuotaId = 2;
 
-const indeedSnapshotPrefix = "SNAPSHOT:";
-const maxSnapshotAgeMs = 2 * 86400_000;
+const indeedSnapshotMaxAgeMs = 2 * 86400_000;
+const indeedDailyLimit = 2;
 
+function indeedState(row: { status: string; leaseUntil: Date; retryAfter: Date }, now: Date) {
+  const state = /^INDEED:([012])(?::([a-zA-Z0-9_-]{1,100}))?$/.exec(row.status);
+  const legacySnapshot = /^SNAPSHOT:([a-zA-Z0-9_-]{1,100})$/.exec(row.status)?.[1];
+  return {
+    successes: row.leaseUntil > now && state ? Number(state[1]) : 0,
+    snapshotId: +now - +row.retryAfter < indeedSnapshotMaxAgeMs ? state?.[2] ?? legacySnapshot : undefined,
+  };
+}
+
+// A linha exclusiva do Indeed usa leaseUntil para a virada do dia e retryAfter
+// para a idade do snapshot. A trava geral serializa todas as alterações.
 async function prepareIndeedCollection(now: Date) {
   const idle = new Date(0);
-  const nextDay = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
   await prisma.catalogCollection.createMany({
     data: [{ id: indeedQuotaId, status: "IDLE", leaseUntil: idle, retryAfter: idle }],
     skipDuplicates: true,
   });
   const current = await prisma.catalogCollection.findUniqueOrThrow({ where: { id: indeedQuotaId } });
-  // Esta linha é exclusiva do Indeed. O status guarda o snapshot até o catálogo ser gravado.
-  const pending = current.status.startsWith(indeedSnapshotPrefix) &&
-    now.getTime() - current.retryAfter.getTime() < maxSnapshotAgeMs
-    ? current.status.slice(indeedSnapshotPrefix.length) : undefined;
-  const snapshotId = pending && /^[a-zA-Z0-9_-]{1,100}$/.test(pending) ? pending : undefined;
-  if (!snapshotId) {
-    const reservation = await prisma.catalogCollection.updateMany({
-      where: { id: indeedQuotaId, retryAfter: { lte: now } },
-      data: { retryAfter: nextDay, status: "IDLE" },
-    });
-    if (!reservation.count) return null;
-  }
+  const { successes, snapshotId } = indeedState(current, now);
+  if (!snapshotId && successes >= indeedDailyLimit) return null;
   return {
     snapshotId,
     save: async (id: string) => {
-      await prisma.catalogCollection.updateMany({
-        where: { id: indeedQuotaId, retryAfter: nextDay, status: "IDLE" },
-        data: { status: indeedSnapshotPrefix + id },
+      await prisma.catalogCollection.update({
+        where: { id: indeedQuotaId },
+        data: { status: `INDEED:${successes}:${id}`, retryAfter: now },
       });
     },
     discard: async () => {
-      if (!snapshotId) return;
-      await prisma.catalogCollection.updateMany({
-        where: { id: indeedQuotaId, status: indeedSnapshotPrefix + snapshotId },
-        data: { status: "IDLE" },
+      await prisma.catalogCollection.update({
+        where: { id: indeedQuotaId },
+        data: { status: `INDEED:${successes}` },
       });
     },
   };
+}
+
+async function finishIndeedCollection(jobs: RawJob[], now: Date) {
+  const current = await prisma.catalogCollection.findUniqueOrThrow({ where: { id: indeedQuotaId } });
+  const { successes } = indeedState(current, now);
+  const returnedAvailableJobs = jobs.some((job) => !job.expiresAt || job.expiresAt > now);
+  const nextDay = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
+  await prisma.catalogCollection.update({
+    where: { id: indeedQuotaId },
+    data: {
+      status: `INDEED:${Math.min(indeedDailyLimit, successes + Number(returnedAvailableJobs))}`,
+      leaseUntil: nextDay,
+    },
+  });
 }
 
 async function collect() {
@@ -129,12 +142,7 @@ async function collect() {
     try {
       if (result?.status !== "fulfilled" || result.value === null) throw result?.status === "rejected" ? result.reason : undefined;
       const count = await saveCatalog(result.value, lastSeenAt);
-      if (source.id === "indeed") {
-        await prisma.catalogCollection.updateMany({
-          where: { id: indeedQuotaId, status: { startsWith: indeedSnapshotPrefix } },
-          data: { status: "IDLE" },
-        });
-      }
+      if (source.id === "indeed") await finishIndeedCollection(result.value, new Date());
       console.log(`[catálogo] ${source.name}: ${count} vagas atualizadas.`);
       successful++;
       results.push({ id: source.id, status: "OK", jobsFound: count });

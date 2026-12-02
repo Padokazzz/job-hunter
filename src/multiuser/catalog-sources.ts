@@ -18,7 +18,7 @@ export function configuredCatalogSources() {
       enabled: adapter.enabled && !needsToken && !needsActivation,
       note: needsToken ? "Configure BRIGHTDATA_API_TOKEN no servidor."
         : needsActivation ? "Confirme a cota gratuita e habilite BRIGHTDATA_INDEED_SCRAPER_ENABLED no servidor."
-        : indeed ? "Indeed Scraper API. Uma coleta compartilhada por dia." : adapter.note,
+        : indeed ? "Indeed Scraper API. Até duas buscas compartilhadas com vagas por dia." : adapter.note,
       collect: (signal: AbortSignal, checkpoint?: IndeedCheckpoint) => indeed
         ? collectIndeedScraper(process.env.BRIGHTDATA_API_TOKEN!.trim().replace(/^Bearer\s+/i, ""), signal, checkpoint)
         : adapter.collect({ signal, strict: true, terms }),
