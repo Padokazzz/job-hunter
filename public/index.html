@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Job Hunter</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💼</text></svg>" />
-  <link rel="stylesheet" href="/styles.css?v=lacunas-tecnologias" />
+  <link rel="stylesheet" href="/styles.css?v=menu-mobile" />
 </head>
 <body>
   <div class="app">
@@ -18,11 +18,13 @@
         <a href="#dashboard" data-page="dashboard" class="nav-item active" aria-current="page"><span class="ico" aria-hidden="true">▦</span><span>Visão geral</span><span class="badge" id="nav-dash" hidden></span></a>
         <a href="#jobs" data-page="jobs" class="nav-item"><span class="ico" aria-hidden="true">⌕</span><span>Vagas</span><span class="badge" id="nav-jobs" hidden></span></a>
         <a href="#applications" data-page="applications" class="nav-item"><span class="ico" aria-hidden="true">▤</span><span>Candidaturas</span></a>
-        <a href="#skills" data-page="skills" class="nav-item nav-secondary"><span class="ico" aria-hidden="true">◫</span><span>Tecnologias</span></a>
-        <a href="#sources" data-page="sources" class="nav-item nav-secondary"><span class="ico" aria-hidden="true">◎</span><span>Fontes</span></a>
-        <a href="#reports" data-page="reports" class="nav-item nav-secondary"><span class="ico" aria-hidden="true">▥</span><span>Relatórios</span></a>
-        <a href="#settings" data-page="settings" class="nav-item nav-secondary"><span class="ico" aria-hidden="true">⚙︎</span><span>Configuração</span></a>
-        <button class="nav-more" id="nav-more" type="button" aria-expanded="false"><span class="ico" aria-hidden="true">···</span>Mais</button>
+        <button class="nav-more" id="nav-more" type="button" aria-expanded="false" aria-controls="nav-more-links"><span class="ico" aria-hidden="true">···</span>Mais</button>
+        <div id="nav-more-links" class="nav-more-links">
+          <a href="#skills" data-page="skills" class="nav-item nav-secondary"><span class="ico" aria-hidden="true">◫</span><span>Tecnologias</span></a>
+          <a href="#sources" data-page="sources" class="nav-item nav-secondary"><span class="ico" aria-hidden="true">◎</span><span>Fontes</span></a>
+          <a href="#reports" data-page="reports" class="nav-item nav-secondary"><span class="ico" aria-hidden="true">▥</span><span>Relatórios</span></a>
+          <a href="#settings" data-page="settings" class="nav-item nav-secondary"><span class="ico" aria-hidden="true">⚙︎</span><span>Configuração</span></a>
+        </div>
       </nav>
       <div class="spacer"></div>
       <div class="dbmode">
@@ -33,7 +35,7 @@
 
     <div class="main">
       <header class="topbar">
-        <h2 class="page-title" id="page-title">Visão geral</h2>
+        <h2 class="page-title" id="page-title" tabindex="-1">Visão geral</h2>
         <div class="grow"></div>
         <div class="global-search">
           <span class="si">🔍</span>
@@ -334,6 +336,6 @@
 
   <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
 
-  <script type="module" src="/app.js?v=lacunas-tecnologias"></script>
+  <script type="module" src="/app.js?v=menu-mobile"></script>
 </body>
 </html>

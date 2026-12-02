@@ -113,10 +113,16 @@ function showPage(name) {
   if (name === "applications") { restoreApplicationFilters(); loadApplications(); }
   if (name === "settings") loadSettings();
 }
+const navigation = $("#nav");
+const moreButton = $("#nav-more");
+const mobileNavigation = matchMedia("(max-width: 768px)");
+
 $$("#nav a").forEach((a) => a.addEventListener("click", (e) => {
   e.preventDefault();
+  const fromMobileMenu = mobileNavigation.matches && a.closest("#nav-more-links");
   setMoreNavigation(false);
   location.hash = a.dataset.page;
+  if (fromMobileMenu) $("#page-title").focus({ preventScroll: true });
 }));
 window.addEventListener("hashchange", () => {
   const p = currentPage();
@@ -128,17 +134,23 @@ window.addEventListener("hashchange", () => {
 });
 
 function setMoreNavigation(open) {
-  $("#nav").classList.toggle("is-open", open);
-  $("#nav-more").setAttribute("aria-expanded", String(open));
+  navigation.classList.toggle("is-open", open);
+  moreButton.setAttribute("aria-expanded", String(open));
 }
 
-$("#nav-more").addEventListener("click", () => setMoreNavigation($("#nav-more").getAttribute("aria-expanded") !== "true"));
+moreButton.addEventListener("click", () => setMoreNavigation(!navigation.classList.contains("is-open")));
+mobileNavigation.addEventListener("change", () => setMoreNavigation(false));
+function closeMoreOutside(event) {
+  if (!navigation.contains(event.target)) setMoreNavigation(false);
+}
+document.addEventListener("pointerdown", closeMoreOutside);
+document.addEventListener("focusin", closeMoreOutside);
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
     if ($("#drawer").classList.contains("active") && !$("#application-editor").open) closeDrawer();
-    if ($("#nav-more").getAttribute("aria-expanded") === "true") {
+    if (navigation.classList.contains("is-open")) {
       setMoreNavigation(false);
-      $("#nav-more").focus();
+      moreButton.focus();
     }
   }
 });
