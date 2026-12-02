@@ -1,7 +1,7 @@
 import type { RawJob } from "../jobs/normalize.js";
 import { CatalogSourceError, type CollectionOptions, type SourceAdapter } from "./types.js";
 import { logger } from "../shared/logger.js";
-import { callMcpTool, McpRequestError } from "../mcp/http-client.js";
+import { callMcpTool, McpRequestError, McpTimeoutError } from "../mcp/http-client.js";
 
 // Usa as ferramentas de páginas e busca pública do MCP da Bright Data.
 const BD_URL = "https://mcp.brightdata.com/mcp";
@@ -165,6 +165,10 @@ function diagnose(error: unknown, tool?: string) {
     return new IndeedCollectionError(`Bright Data recusou o token ou a permissão ${stage} (HTTP ${status}).`);
   }
   if (status === 402 || status === 429) return new IndeedCollectionError("Limite de uso ou saldo da Bright Data atingido.");
+  if (error instanceof McpTimeoutError) {
+    const stage = error.method === "tools/call" && tool ? `ao executar ${tool}` : "ao abrir a sessão MCP";
+    return new IndeedCollectionError(`A Bright Data excedeu o tempo limite ${stage}.`);
+  }
   if (error instanceof Error && ["TimeoutError", "AbortError"].includes(error.name)) {
     return new IndeedCollectionError(`A Bright Data excedeu o tempo limite${tool ? ` durante ${tool}` : ""}.`);
   }
