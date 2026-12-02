@@ -91,3 +91,35 @@ test("Google resolve a conta pelo UID do Firebase e exige e-mail verificado", as
   needConfirmation = true;
   assert.equal(await firebaseGoogleIdentity("google-fixture", "https://example.test"), null);
 });
+
+test("recuperação usa o código de redefinição do Firebase, sem indicar se o e-mail existe", async (t) => {
+  process.env.FIREBASE_WEB_API_KEY = `AIza${"x".repeat(35)}`;
+  const { requestPasswordReset, resetPasswordWithCode } = await import("../src/multiuser/managed-auth.js");
+  let currentPassword: string | undefined;
+  let consumed = false;
+  t.mock.method(globalThis, "fetch", async (url: URL, options: RequestInit) => {
+    const data = JSON.parse(String(options.body));
+    if (url.pathname.endsWith(":sendOobCode")) {
+      assert.equal(data.requestType, "PASSWORD_RESET");
+      return data.email === "existe@example.test" ? Response.json({ email: data.email }) :
+        Response.json({ error: { message: "EMAIL_NOT_FOUND" } }, { status: 400 });
+    }
+    assert.ok(url.pathname.endsWith(":resetPassword"));
+    if (consumed || data.oobCode !== "valid-test-code") {
+      return Response.json({ error: { message: "INVALID_OOB_CODE" } }, { status: 400 });
+    }
+    if (data.newPassword) {
+      currentPassword = data.newPassword;
+      consumed = true;
+    }
+    return Response.json({ email: "Existe@example.test", requestType: "PASSWORD_RESET" });
+  });
+  assert.equal(await requestPasswordReset("existe@example.test"), 202);
+  assert.equal(await requestPasswordReset("ausente@example.test"), 202);
+  assert.equal((await resetPasswordWithCode("invalid-test")).status, 400);
+  assert.equal((await resetPasswordWithCode("valid-test-code")).email, "existe@example.test");
+  assert.equal(currentPassword, undefined);
+  assert.equal((await resetPasswordWithCode("valid-test-code", "nova-senha-8")).status, 200);
+  assert.equal(currentPassword, "nova-senha-8");
+  assert.equal((await resetPasswordWithCode("valid-test-code")).status, 400);
+});

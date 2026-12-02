@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { prisma } from "../shared/db.js";
 import { checkPassword, hashPassword, hashToken, newToken, sessionLifetime } from "./auth.js";
 import { collectionStatus, startCollection } from "./catalog.js";
-import { authRequest, managedAuth } from "./managed-auth.js";
+import { authRequest, managedAuth, requestPasswordReset, resetPasswordWithCode } from "./managed-auth.js";
 import { encryptResumes } from "./resume-encryption.js";
 import { googleEnabled, googleRoutes } from "./google.js";
 import { dashboardRoutes } from "./dashboard.js";
@@ -81,13 +81,26 @@ function sessionKey(header?: string) {
 }
 
 const attempts = new Map<string, { count: number; expires: number }>();
+const recoveryCooldown = new Map<string, number>();
 let authInFlight = 0;
 const cleanup = setInterval(() => {
   const now = Date.now();
   for (const [ip, entry] of attempts) if (entry.expires <= now) attempts.delete(ip);
+  for (const [key, expires] of recoveryCooldown) if (expires <= now) recoveryCooldown.delete(key);
 }, 60_000);
 cleanup.unref();
 let nextSessionCleanup = 0;
+
+function beginAuthAttempt(ip: string) {
+  const now = Date.now();
+  const prior = attempts.get(ip);
+  const entry = prior && prior.expires > now ? prior : { count: 0, expires: now + 15 * 60_000 };
+  if (entry.count >= 20 || authInFlight >= 4 || (!prior && attempts.size >= 10_000)) return false;
+  entry.count++;
+  attempts.set(ip, entry);
+  authInFlight++;
+  return true;
+}
 
 function cleanupExpiredSessions(now: number) {
   if (nextSessionCleanup > now) return;
@@ -133,6 +146,10 @@ for (const path of ["/login", "/cadastro"]) {
     return reply.sendFile("multiuser/index.html");
   });
 }
+app.get("/recuperar-senha", async (_req, reply) => {
+  if (!managedAuth) return reply.code(404).send({ error: "Recuperação por e-mail indisponível neste ambiente." });
+  return reply.header("Cache-Control", "no-store").sendFile("multiuser/recovery.html");
+});
 app.get("/painel", async (req, reply) => {
   reply.header("Cache-Control", "no-store");
   if (!await findSession(req)) return reply.redirect("/login");
@@ -141,6 +158,7 @@ app.get("/painel", async (req, reply) => {
 for (const [url, file] of [
   ["/app.js", "app.js"], ["/styles.css", "styles.css"],
   ["/conta.js", "multiuser/app.js"], ["/conta.css", "multiuser/styles.css"],
+  ["/recuperar-senha.js", "multiuser/recovery.js"],
   ["/job-hunter-logo.png", "job-hunter-logo.png"], ["/job-hunter-icon.png", "job-hunter-icon.png"],
   ["/job-hunter-home-180.png", "job-hunter-home-180.png"],
   ["/job-hunter-home-192.png", "job-hunter-home-192.png"],
@@ -156,30 +174,102 @@ googleRoutes(app, origin, async (req, reply, identity) => {
   await saveSession(req, reply, account.id);
 });
 
+function normalizedEmail(value: unknown) {
+  if (typeof value !== "string") return null;
+  const email = value.trim().toLowerCase();
+  return email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : null;
+}
+
+function validPassword(password: unknown): password is string {
+  return typeof password === "string" && [...password].length >= 8 &&
+    Buffer.byteLength(password) <= (managedAuth ? 128 : 256);
+}
+
+if (managedAuth) {
+  app.post("/api/auth/recovery", async (req, reply) => {
+    const email = normalizedEmail((req.body as { email?: unknown } | undefined)?.email);
+    if (!email) return reply.code(400).send({ error: "Informe um e-mail válido." });
+    if (!beginAuthAttempt(req.ip)) return reply.code(429).send({ error: "Aguarde antes de tentar novamente." });
+    try {
+      const key = hashToken(email);
+      const now = Date.now();
+      if ((recoveryCooldown.get(key) ?? 0) > now || recoveryCooldown.size >= 10_000) {
+        return reply.code(202).send({ ok: true });
+      }
+      recoveryCooldown.set(key, now + 60_000);
+      const status = await requestPasswordReset(email);
+      if (status === 202) return reply.code(202).send({ ok: true });
+      if (status === 429) return reply.code(429).send({ error: "Aguarde antes de tentar novamente." });
+      return reply.code(503).send({ error: "Não foi possível solicitar o e-mail agora. Tente novamente mais tarde." });
+    } catch {
+      return reply.code(503).send({ error: "Não foi possível solicitar o e-mail agora. Tente novamente mais tarde." });
+    } finally {
+      authInFlight--;
+    }
+  });
+
+  for (const action of ["validate", "confirm"] as const) {
+    app.post(`/api/auth/recovery/${action}`, async (req, reply) => {
+      const data = (req.body ?? {}) as { code?: unknown; password?: unknown; confirmation?: unknown };
+      const code = typeof data.code === "string" ? data.code.trim() : "";
+      if (!/^[A-Za-z0-9_-]{8,512}$/.test(code)) {
+        return reply.code(400).send({ error: "Informe o código ou o link de recuperação do e-mail." });
+      }
+      const password = data.password;
+      const confirm = action === "confirm";
+      if (confirm && !validPassword(password)) {
+        return reply.code(400).send({ error: "Use uma senha de pelo menos 8 caracteres e até 128 bytes." });
+      }
+      if (confirm && password !== data.confirmation) {
+        return reply.code(400).send({ error: "As senhas precisam ser iguais." });
+      }
+      if (!beginAuthAttempt(req.ip)) return reply.code(429).send({ error: "Aguarde antes de tentar novamente." });
+      try {
+        const verified = await resetPasswordWithCode(code);
+        if (verified.status === 429) return reply.code(429).send({ error: "Aguarde antes de tentar novamente." });
+        if (verified.status >= 500) return reply.code(503).send({ error: "Validação temporariamente indisponível." });
+        if (verified.status !== 200 || !verified.email) {
+          return reply.code(400).send({ error: "Código inválido, expirado ou já usado. Solicite outro e-mail." });
+        }
+        if (!confirm || typeof password !== "string") return { ok: true };
+
+        // Revoga as sessões locais antes do consumo do código. Se o banco falhar, o código continua válido para uma nova tentativa.
+        await prisma.accountSession.deleteMany({
+          where: { account: { email: verified.email, id: { startsWith: "firebase:" } } },
+        });
+        const saved = await resetPasswordWithCode(code, password);
+        if (saved.status === 429) return reply.code(429).send({ error: "Aguarde antes de tentar novamente." });
+        if (saved.code === "PASSWORD_REQUIREMENTS") {
+          return reply.code(400).send({ error: "A senha não atende à política de segurança configurada." });
+        }
+        if (saved.status >= 500) return reply.code(503).send({ error: "Redefinição temporariamente indisponível." });
+        if (saved.status !== 200) {
+          return reply.code(400).send({ error: "Código inválido, expirado ou já usado. Solicite outro e-mail." });
+        }
+        return reply.header("Set-Cookie", cookieValue("", 0)).send({ ok: true });
+      } catch {
+        return reply.code(503).send({ error: "Validação temporariamente indisponível." });
+      } finally {
+        authInFlight--;
+      }
+    });
+  }
+}
+
 for (const action of ["login", "register", "resend"] as const) {
   app.post(`/api/auth/${action}`, async (req, reply) => {
     const body = req.body as { email?: unknown; password?: unknown; confirmation?: unknown } | undefined;
-    const email = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
+    const email = normalizedEmail(body?.email);
     const password = body?.password;
-    if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      return reply.code(400).send({ error: "Informe um e-mail válido." });
-    }
-    if (typeof password !== "string" || [...password].length < 8 || Buffer.byteLength(password) > (managedAuth ? 128 : 256)) {
+    if (!email) return reply.code(400).send({ error: "Informe um e-mail válido." });
+    if (!validPassword(password)) {
       return reply.code(400).send({ error: `Use uma senha de pelo menos 8 caracteres e até ${managedAuth ? 128 : 256} bytes.` });
     }
     if (action === "register" && password !== body?.confirmation) {
       return reply.code(400).send({ error: "As senhas precisam ser iguais." });
     }
-    const now = Date.now();
-    const prior = attempts.get(req.ip);
-    const entry = prior && prior.expires > now ? prior : { count: 0, expires: now + 15 * 60_000 };
-    if (entry.count >= 20 || authInFlight >= 4 || (!prior && attempts.size >= 10_000)) {
-      return reply.code(429).send({ error: "Muitas tentativas. Tente novamente mais tarde." });
-    }
-    entry.count++;
-    attempts.set(req.ip, entry);
+    if (!beginAuthAttempt(req.ip)) return reply.code(429).send({ error: "Muitas tentativas. Tente novamente mais tarde." });
 
-    authInFlight++;
     try {
       let accountId: string;
       if (managedAuth) {

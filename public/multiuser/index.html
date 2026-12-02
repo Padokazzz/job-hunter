@@ -9,7 +9,7 @@
   <link rel="manifest" href="/site.webmanifest">
   <link rel="stylesheet" href="/styles.css?v=marca">
   <link rel="stylesheet" href="/conta.css">
-  <script type="module" src="/conta.js"></script>
+  <script type="module" src="/conta.js?v=recuperacao"></script>
 </head>
 <body>
   <main class="account-layout">
@@ -30,6 +30,7 @@
         <button id="submit" class="account-button" type="submit">Entrar</button>
         <button id="resend" class="account-button secondary" type="submit" value="resend" hidden>Reenviar link de confirmação</button>
       </form>
+      <p id="forgot-password" class="account-switch" hidden><a href="/recuperar-senha">Esqueci minha senha</a></p>
       <a id="google" class="account-button secondary" href="/api/auth/google" hidden>Continuar com Google</a>
       <p class="account-switch"><span id="switch-label">Ainda não tem conta?</span> <a id="switch-link" href="/cadastro">Criar conta</a></p>
       <p class="account-switch"><a href="/vagas/remotive">Ver vagas da Remotive sem entrar</a></p>

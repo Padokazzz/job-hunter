@@ -268,6 +268,10 @@ Custos dependem de manter Render e Neon no plano Free e Firebase no Spark. Os se
 
 O PDF, o nome do arquivo e o texto extraído são criptografados pelo aplicativo. O e-mail continua armazenado para identificação da conta. O piloto usa um banco novo. Caso já existam usuários no modo local ou no cadastro anterior, planeje a migração antes de apontar o novo provedor para um banco que já contém dados.
 
+### Recuperação de senha
+
+Na tela de login, **Esqueci minha senha** solicita o e-mail nativo do Firebase. A mensagem inclui um link com código de uso único. A pessoa pode copiar o link inteiro ou o código para **Recuperar senha**, validar o código e informar a nova senha. O site usa a chave Firebase já configurada e não precisa de SMTP próprio. Quando a troca é concluída pelo Job Hunter, as sessões do painel são encerradas.
+
 ### Entrada pelo Google
 
 1. No mesmo projeto usado por `FIREBASE_WEB_API_KEY`, habilite **Authentication → Sign-in method → Google**. Use o cliente OAuth do tipo **Aplicativo da Web** configurado para o provedor Google.
