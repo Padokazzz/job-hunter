@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { prisma } from "../shared/db.js";
 import { CatalogSourceError } from "../sources/types.js";
 import { fetchJobicyStatuses } from "../sources/jobicy.js";
+import { ProgramathorAccessError, searchProgramathorIndex, type ProgramathorIndexedLink } from "../sources/programathor.js";
 import { IndeedPendingError } from "../sources/indeed-scraper.js";
 import { configuredCatalogSources } from "./catalog-sources.js";
 import { normalize, type RawJob } from "../jobs/normalize.js";
@@ -106,7 +107,25 @@ async function finishIndeedCollection(accountId: string, jobs: RawJob[], now: Da
   });
 }
 
-type SourceProgress = { id: string; status: string; jobsFound: number; error?: string };
+const programathorIndexQuotaId = 3;
+
+async function collectProgramathorIndex(signal: AbortSignal) {
+  const token = process.env.BRIGHTDATA_API_TOKEN?.trim().replace(/^Bearer\s+/i, "");
+  if (!token || /\s|:\/\//.test(token)) return null;
+  const now = new Date();
+  const idle = new Date(0);
+  await prisma.catalogCollection.createMany({
+    data: [{ id: programathorIndexQuotaId, status: "IDLE", leaseUntil: idle, retryAfter: idle }],
+    skipDuplicates: true,
+  });
+  const claim = await prisma.catalogCollection.updateMany({
+    where: { id: programathorIndexQuotaId, retryAfter: { lte: now } },
+    data: { retryAfter: new Date(now.getTime() + 86400_000) },
+  });
+  return claim.count ? searchProgramathorIndex(token, signal) : null;
+}
+
+type SourceProgress = { id: string; status: string; jobsFound: number; error?: string; indexedLinks?: ProgramathorIndexedLink[] };
 type CollectionProgress = { accountId?: string; sources: Map<string, SourceProgress> };
 let activeProgress: CollectionProgress | undefined;
 
@@ -138,6 +157,21 @@ async function collect(progress: CollectionProgress, resumeOnly: boolean) {
       writes = write.catch(() => {});
       await write;
     } catch (error) {
+      if (id === "programathor" && error instanceof ProgramathorAccessError) {
+        const indexed = await collectProgramathorIndex(sourceSignal).catch(() => {
+          console.warn("[catálogo] Falha na busca indexada do Programathor pela Bright Data.");
+          return [];
+        });
+        if (indexed?.length) {
+          sourceProgress.set(id, { id, status: "INDEXED", jobsFound: 0, indexedLinks: indexed, error: error.message });
+          return;
+        }
+        if (indexed) {
+          sourceProgress.set(id, { id, status: "ERROR", jobsFound: 0,
+            error: `${error.message} A busca indexada da Bright Data não forneceu links nesta coleta.` });
+          return;
+        }
+      }
       const message = error instanceof CatalogSourceError ? error.message : undefined;
       const status = error instanceof IndeedPendingError ? "PENDING" : "ERROR";
       sourceProgress.set(id, { id, status, jobsFound: 0, ...(message ? { error: message } : {}) });
