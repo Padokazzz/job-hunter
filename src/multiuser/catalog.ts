@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { prisma } from "../shared/db.js";
 import { CatalogSourceError } from "../sources/types.js";
 import { fetchJobicyStatuses } from "../sources/jobicy.js";
+import { IndeedPendingError } from "../sources/indeed-scraper.js";
 import { configuredCatalogSources } from "./catalog-sources.js";
 import { normalize, type RawJob } from "../jobs/normalize.js";
 
@@ -105,76 +106,109 @@ async function finishIndeedCollection(accountId: string, jobs: RawJob[], now: Da
   });
 }
 
-async function collect(accountId?: string) {
+type SourceProgress = { id: string; status: string; jobsFound: number; error?: string };
+type CollectionProgress = { accountId?: string; sources: Map<string, SourceProgress> };
+let activeProgress: CollectionProgress | undefined;
+
+async function collect(progress: CollectionProgress, resumeOnly: boolean) {
+  const { accountId, sources: sourceProgress } = progress;
   const signal = AbortSignal.timeout(collectionLimitMs);
-  const sources = configuredCatalogSources().filter((source) => source.enabled);
-  const lastSeenAt = new Date();
-  const results: { id: string; status: string; jobsFound: number; error?: string }[] = [];
-  let successful = 0;
-  // Fontes independentes usam I/O em paralelo, mas as gravações usam o pool em série.
   const sourceSignal = AbortSignal.any([signal, AbortSignal.timeout(110_000)]);
-  const fetched = await Promise.allSettled(sources.map(async (source) => {
-    if (source.id !== "indeed") return source.collect(sourceSignal);
-    if (!accountId) return null;
-    const checkpoint = await prepareIndeedCollection(accountId, lastSeenAt);
-    return checkpoint ? source.collect(sourceSignal, checkpoint) : null;
-  }));
-  let attempted = 0;
-  for (const [index, source] of sources.entries()) {
-    const result = fetched[index];
-    if (result?.status === "fulfilled" && result.value === null) continue;
-    attempted++;
+  const lastSeenAt = new Date();
+  const sources = configuredCatalogSources().filter((source) => source.enabled &&
+    (!resumeOnly || source.id === "indeed") && (source.id !== "indeed" || accountId));
+  for (const { id } of sources) sourceProgress.set(id, { id, status: "RUNNING", jobsFound: 0 });
+
+  let writes = Promise.resolve();
+  await Promise.all(sources.map(async (source) => {
+    const { id } = source;
     try {
-      if (result?.status !== "fulfilled" || result.value === null) throw result?.status === "rejected" ? result.reason : undefined;
-      const count = await saveCatalog(result.value, lastSeenAt);
-      if (source.id === "indeed" && accountId) await finishIndeedCollection(accountId, result.value, new Date());
-      console.log(`[catálogo] ${source.name}: ${count} vagas atualizadas.`);
-      successful++;
-      results.push({ id: source.id, status: "OK", jobsFound: count });
+      const checkpoint = id === "indeed" && accountId ? await prepareIndeedCollection(accountId, lastSeenAt) : undefined;
+      if (id === "indeed" && (!checkpoint || (resumeOnly && !checkpoint.snapshotId))) {
+        sourceProgress.delete(id);
+        return;
+      }
+      const jobs = await source.collect(sourceSignal, checkpoint ?? undefined);
+      const write = writes.then(async () => {
+        const count = await saveCatalog(jobs, lastSeenAt);
+        if (id === "indeed" && accountId) await finishIndeedCollection(accountId, jobs, new Date());
+        console.log(`[catálogo] ${source.name}: ${count} vagas atualizadas.`);
+        sourceProgress.set(id, { id, status: "OK", jobsFound: count });
+      });
+      writes = write.catch(() => {});
+      await write;
     } catch (error) {
       const message = error instanceof CatalogSourceError ? error.message : undefined;
-      results.push({ id: source.id, status: "ERROR", jobsFound: 0, ...(message ? { error: message } : {}) });
-      console.error(`[catálogo] ${source.name}: falha na coleta.`, message ?? (error instanceof Error ? error.name : ""));
+      const status = error instanceof IndeedPendingError ? "PENDING" : "ERROR";
+      sourceProgress.set(id, { id, status, jobsFound: 0, ...(message ? { error: message } : {}) });
+      if (status === "ERROR") console.error(`[catálogo] ${source.name}: falha na coleta.`, message ?? (error instanceof Error ? error.name : ""));
     }
+  }));
+
+  let statusSynced = true;
+  if (!resumeOnly) {
+    statusSynced = await syncJobicyStatus(signal, lastSeenAt).then(() => true).catch(() => {
+      console.error("[catálogo] Não foi possível atualizar a disponibilidade do Jobicy.");
+      return false;
+    });
+    await prisma.catalogJob.deleteMany({
+      where: { lastSeenAt: { lt: catalogRecentSince(lastSeenAt) }, applications: { none: {} } },
+    });
+    await prisma.catalogRun.deleteMany({ where: { finishedAt: { lt: new Date(lastSeenAt.getTime() - 30 * 86400_000) } } });
   }
-  const statusSynced = await syncJobicyStatus(signal, lastSeenAt).then(() => true).catch(() => {
-    console.error("[catálogo] Não foi possível atualizar a disponibilidade do Jobicy.");
-    return false;
-  });
-  await prisma.catalogJob.deleteMany({
-    where: { lastSeenAt: { lt: catalogRecentSince(lastSeenAt) }, applications: { none: {} } },
-  });
-  await prisma.catalogRun.create({ data: { sources: results } });
-  await prisma.catalogRun.deleteMany({ where: { finishedAt: { lt: new Date(lastSeenAt.getTime() - 30 * 86400_000) } } });
-  if (!successful) return "FAILED";
-  return successful === attempted && statusSynced ? "SUCCESS" : "PARTIAL";
+  const results = [...sourceProgress.values()];
+  if (results.length) await prisma.catalogRun.create({ data: { sources: results } });
+  if (results.some(({ status }) => status === "PENDING")) return "PENDING";
+  const successful = results.filter(({ status }) => status === "OK").length;
+  if (!successful && results.length) return "FAILED";
+  return successful === results.length && statusSynced ? "SUCCESS" : "PARTIAL";
 }
 
 const collectionId = 1;
 
-export async function collectionStatus() {
-  const state = await prisma.catalogCollection.findUnique({ where: { id: collectionId } });
-  if (!state) return { status: "IDLE", retryAfter: null };
-  const expired = state.status === "RUNNING" && state.leaseUntil <= new Date();
-  return { status: expired ? "FAILED" : state.status, retryAfter: state.retryAfter };
+export async function collectionStatus(accountId?: string) {
+  const now = new Date();
+  const [state, indeed] = await Promise.all([
+    prisma.catalogCollection.findUnique({ where: { id: collectionId } }),
+    accountId && configuredCatalogSources().some(({ id, enabled }) => id === "indeed" && enabled)
+      ? readIndeedState(accountId, now) : null,
+  ]);
+  const indeedPending = Boolean(indeed?.snapshotId);
+  const running = state?.status === "RUNNING" && state.leaseUntil > now;
+  const runStatus = state?.status === "RUNNING" && !running ? "FAILED" : state?.status;
+  const status = running ? "RUNNING" : indeedPending ? "PENDING" : runStatus === "PENDING" ? "PARTIAL" : runStatus ?? "IDLE";
+  const sources = running && activeProgress ? [...activeProgress.sources.values()].filter(
+    ({ id }) => id !== "indeed" || activeProgress?.accountId === accountId,
+  ) : [];
+  if (indeedPending && !sources.some(({ id }) => id === "indeed")) {
+    sources.push({ id: "indeed", status: "PENDING", jobsFound: 0 });
+  }
+  return { status, retryAfter: state?.retryAfter ?? null, indeedPending, sources };
 }
 
-export async function startCollection(accountId?: string) {
+export async function startCollection(accountId?: string, resumeOnly = false) {
   const now = new Date();
+  if (resumeOnly) {
+    const state = await collectionStatus(accountId);
+    if (!state.indeedPending || state.status === "RUNNING") return { state, completion: null };
+  }
   const idle = new Date(0);
   const leaseUntil = new Date(now.getTime() + collectionLimitMs + 60_000);
+  const retryAfter = new Date(now.getTime() + cooldownMs);
   await prisma.catalogCollection.createMany({
     data: [{ id: collectionId, status: "IDLE", leaseUntil: idle, retryAfter: idle }],
     skipDuplicates: true,
   });
   const claimed = await prisma.catalogCollection.updateMany({
-    where: { id: collectionId, leaseUntil: { lte: now }, retryAfter: { lte: now } },
-    data: { status: "RUNNING", leaseUntil, retryAfter: new Date(now.getTime() + cooldownMs) },
+    where: { id: collectionId, leaseUntil: { lte: now }, ...(resumeOnly ? {} : { retryAfter: { lte: now } }) },
+    data: { status: "RUNNING", leaseUntil, ...(resumeOnly ? {} : { retryAfter }) },
   });
-  if (!claimed.count) return { state: await collectionStatus(), completion: null };
+  if (!claimed.count) return { state: await collectionStatus(accountId), completion: null };
 
+  const progress: CollectionProgress = { accountId, sources: new Map() };
+  activeProgress = progress;
   const completion = (async () => {
-    const status = await collect(accountId).catch(() => {
+    const status = await collect(progress, resumeOnly).catch(() => {
       console.error("[catálogo] Falha ao atualizar o catálogo.");
       return "FAILED";
     });
@@ -186,7 +220,9 @@ export async function startCollection(accountId?: string) {
   })().catch(() => {
     console.error("[catálogo] Falha ao registrar o resultado da coleta.");
     return "FAILED";
+  }).finally(() => {
+    if (activeProgress === progress) activeProgress = undefined;
   });
 
-  return { state: { status: "RUNNING", retryAfter: new Date(now.getTime() + cooldownMs) }, completion };
+  return { state: await collectionStatus(accountId), completion };
 }

@@ -30,6 +30,8 @@ export function parseIndeedRecords(records: unknown[], now: Date): RawJob[] {
   });
 }
 
+export class IndeedPendingError extends CatalogSourceError {}
+
 export interface IndeedCheckpoint {
   snapshotId?: string;
   save?: (id: string) => Promise<void>;
@@ -49,6 +51,9 @@ export async function collectIndeedScraper(token: string, signal: AbortSignal, c
     const response = await fetch(url, { ...init, headers, signal, redirect: "error" });
     if (!response.ok) {
       void response.body?.cancel().catch(() => {});
+      if (url.pathname !== trigger.pathname && [400, 401, 403, 404, 410].includes(response.status)) {
+        await checkpoint.discard?.();
+      }
       if ([402, 429].includes(response.status)) throw new CatalogSourceError(`Cota ou saldo da Bright Data indisponível (HTTP ${response.status}).`);
       throw new CatalogSourceError(`A API do Indeed retornou HTTP ${response.status}.`);
     }
@@ -85,18 +90,24 @@ export async function collectIndeedScraper(token: string, signal: AbortSignal, c
       await delay(5_000, undefined, { signal });
     }
     const snapshot = await (await request(new URL(`snapshot/${snapshotId}?format=json`, endpoint))).json();
-    if (!Array.isArray(snapshot)) throw new CatalogSourceError("Formato do resultado do Indeed não reconhecido.");
+    if (!Array.isArray(snapshot)) {
+      if (["starting", "running", "closing", "pending"].includes(snapshot?.status)) {
+        throw new IndeedPendingError("A Bright Data está preparando o resultado do Indeed.");
+      }
+      await checkpoint.discard?.();
+      throw new CatalogSourceError("Formato do resultado do Indeed não reconhecido.");
+    }
     const jobs = parseIndeedRecords(snapshot, new Date());
     if (!jobs.length && snapshot.some((row) => row?.error || row?.error_code)) {
+      await checkpoint.discard?.();
       throw new CatalogSourceError("A Bright Data devolveu erros nas buscas do Indeed.");
     }
     return jobs;
   } catch (error) {
     if (error instanceof CatalogSourceError) throw error;
     if (signal.aborted) {
-      throw new CatalogSourceError(snapshotId
-        ? "A Bright Data ainda está processando o Indeed. A próxima coleta retoma a busca em andamento."
-        : "A Bright Data não respondeu ao iniciar a coleta do Indeed.");
+      if (snapshotId) throw new IndeedPendingError("A Bright Data está processando a busca do Indeed.");
+      throw new CatalogSourceError("A Bright Data não respondeu ao iniciar a coleta do Indeed.");
     }
     throw new CatalogSourceError("Falha ao consultar a API do Indeed na Bright Data.");
   }

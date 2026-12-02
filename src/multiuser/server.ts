@@ -349,9 +349,14 @@ await app.register(async (privateApi) => {
   resumeRoutes(privateApi);
   dashboardRoutes(privateApi);
 
-  privateApi.get("/jobs/collection", async () => collectionStatus());
+  privateApi.get("/jobs/collection", async (req) => collectionStatus(req.accountId));
   privateApi.post("/jobs/collection", async (req, reply) => {
     const { state, completion } = await startCollection(req.accountId);
+    return reply.code(completion || state.status === "RUNNING" ? 202 : 200).send(state);
+  });
+
+  privateApi.post("/jobs/collection/resume", async (req, reply) => {
+    const { state, completion } = await startCollection(req.accountId, true);
     return reply.code(completion || state.status === "RUNNING" ? 202 : 200).send(state);
   });
 

@@ -851,21 +851,34 @@ async function loadTechnologyGaps() {
 }
 
 /* ============ SOURCES ============ */
+let displayedSources = [];
+let collectionSources = new Map();
+
+function renderSources() {
+  const body = $("#sources-body");
+  $("#sources-empty").style.display = displayedSources.length ? "none" : "block";
+  body.innerHTML = displayedSources.map((source) => {
+    const progress = collectionSources.get(source.id);
+    const state = progress?.status || source.status;
+    const processing = state === "RUNNING" || state === "PENDING";
+    const message = progress ? progress.error : source.lastRun?.error;
+    return `
+      <tr>
+        <td>${esc(source.name || "")}</td>
+        <td>${source.enabled ? "✅" : "❌"}</td>
+        <td>${processing ? '<span class="status-badge status-processing">Processando…</span>' : statusTag(state)}</td>
+        <td>${fmtDate(source.lastRunAt)}</td>
+        <td>${esc(source.note || "")}</td>
+        <td>${processing ? (source.id === "indeed" ? "Aguardando resultado da Bright Data." : "Coleta em andamento.")
+          : message ? `<span class="err-text">${esc(message)}</span>` : "—"}</td>
+      </tr>`;
+  }).join("");
+}
+
 async function loadSources() {
   try {
-    const sources = await cachedApi("/api/sources", 30000);
-    const body = $("#sources-body");
-    if (!sources.length) { body.innerHTML = ""; $("#sources-empty").style.display = "block"; return; }
-    $("#sources-empty").style.display = "none";
-    body.innerHTML = sources.map((s) => `
-      <tr>
-        <td>${esc(s.name || "")}</td>
-        <td>${s.enabled ? "✅" : "❌"}</td>
-        <td>${statusTag(s.status || "")}</td>
-        <td>${fmtDate(s.lastRunAt)}</td>
-        <td>${esc(s.note || "")}</td>
-        <td>${s.lastRun && s.lastRun.error ? `<span class="err-text">${esc(s.lastRun.error)}</span>` : "—"}</td>
-      </tr>`).join("");
+    displayedSources = await cachedApi("/api/sources", 30000);
+    renderSources();
     hideMsg();
   } catch (e) { showMsg("Falha ao carregar fontes: " + e.message); }
 }
@@ -1327,20 +1340,37 @@ function watchCollection(initial) {
   button.disabled = true;
   collectionWatcher = (async () => {
     let state = initial;
-    const running = state.status === "RUNNING";
-    const end = Date.now() + 270000;
-    while (state.status === "RUNNING" && Date.now() < end) {
-      status.textContent = "Coletando vagas…";
-      await new Promise((resolve) => setTimeout(resolve, 3000));
-      state = await api("/api/jobs/collection");
+    const wasActive = state.status === "RUNNING" || state.indeedPending;
+    const retryAt = new Date(state.retryAfter).getTime();
+    if (!wasActive && retryAt > Date.now()) {
+      const time = new Intl.DateTimeFormat("pt-BR", { timeStyle: "short" }).format(retryAt);
+      status.textContent = `A próxima coleta pode ser iniciada às ${time}.`;
+      $("#btn-refresh").click();
+      return;
     }
+    while (state.status === "RUNNING" || state.indeedPending) {
+      for (const source of state.sources ?? []) collectionSources.set(source.id, source);
+      if (currentPage() === "sources") renderSources();
+      status.textContent = state.indeedPending
+        ? "Coleta em andamento. Aguardando o retorno do Indeed…"
+        : "Coletando vagas…";
+      const resume = state.status !== "RUNNING" && state.indeedPending;
+      await new Promise((resolve) => setTimeout(resolve, resume ? 10000 : 3000));
+      state = await (resume
+        ? api("/api/jobs/collection/resume", { method: "POST" })
+        : api("/api/jobs/collection"));
+    }
+    const anotherSourceFailed = [...collectionSources.values()].some((source) => source.id !== "indeed" && source.status === "ERROR");
+    const anotherSourceSucceeded = [...collectionSources.values()].some((source) => source.id !== "indeed" && source.status === "OK");
+    const outcome = (state.status === "SUCCESS" && anotherSourceFailed) ||
+      (state.status === "FAILED" && anotherSourceSucceeded) ? "PARTIAL" : state.status;
+    collectionSources.clear();
     status.textContent = ({
-      SUCCESS: running ? "Coleta concluída." : "O catálogo foi atualizado recentemente.",
+      SUCCESS: wasActive ? "Coleta concluída." : "O catálogo foi atualizado recentemente.",
       PARTIAL: "Catálogo atualizado. Algumas fontes ficaram indisponíveis.",
       FAILED: "A coleta falhou. As vagas já salvas continuam disponíveis.",
-      RUNNING: "A coleta continua. Consulte novamente pelo botão.",
-    })[state.status] || "";
-    if (running && state.status !== "RUNNING") $("#btn-refresh").click();
+    })[outcome] || "";
+    if (wasActive) $("#btn-refresh").click();
   })().catch((error) => { status.textContent = error.message; }).finally(() => {
     button.disabled = false;
     collectionWatcher = null;
@@ -1351,6 +1381,9 @@ function watchCollection(initial) {
 if (multiuser) {
   const collect = $("#btn-collect");
   collect.hidden = false;
+  void api("/api/jobs/collection").then((state) => {
+    if (state.status === "RUNNING" || state.indeedPending) void watchCollection(state);
+  }).catch(() => {});
   collect.addEventListener("click", async () => {
     collect.disabled = true;
     try { await watchCollection(await api("/api/jobs/collection", { method: "POST" })); }
