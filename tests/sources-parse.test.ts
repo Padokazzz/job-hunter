@@ -1,7 +1,7 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { parseCard as parseProgramathor } from "../src/sources/programathor.js";
-import { parseCard as parseGeekHunter } from "../src/sources/geekhunter.js";
+import { parseCard as parseGeekHunter, parseGeekHunterListing } from "../src/sources/geekhunter.js";
 import { parseIndeedCard } from "../src/sources/indeed.js";
 import { parseGupyJob } from "../src/sources/gupy.js";
 import { parseRemotiveJob } from "../src/sources/remotive.js";
@@ -200,4 +200,16 @@ test("lê o ID do Jobicy e preserva o instante de expiração", () => {
   });
   assert.equal(job?.sourcePostingId, "42");
   assert.equal(job?.expiresAt?.toISOString(), "2026-12-22T22:59:59.000Z");
+});
+
+test("extrai os cartões públicos da GeekHunter sem navegador e ignora outros domínios", () => {
+  const jobs = parseGeekHunterListing(`
+    <li id="job-1"><h3><a href="/pt/empresa/jobs/analista-1">Analista &amp; Consultor</a></h3>
+    <p>Pleno</p><p>Remoto</p><p>Tarefas e Responsabilidades</p><p>Atendimento a clientes</p>
+    <p>Requisitos</p><p>Zendesk</p></li>
+    <li id="job-2"><h3><a href="https://example.com/jobs/falso">Vaga externa</a></h3></li>`);
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0]?.title, "Analista & Consultor");
+  assert.equal(jobs[0]?.url, "https://www.geekhunter.com/pt/empresa/jobs/analista-1");
+  assert.match(jobs[0]?.description ?? "", /Zendesk/);
 });

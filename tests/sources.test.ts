@@ -69,3 +69,18 @@ test("todas as fontes estao no registro", async () => {
     assert.ok(enabled.includes(id), `fonte ${id} deveria estar no registro`);
   }
 });
+
+test("catálogo usa as seis fontes públicas e o Indeed quando o token está configurado", async (t) => {
+  const { configuredCatalogSources } = await import("../src/multiuser/catalog-sources.js");
+  const previous = process.env.BRIGHTDATA_API_TOKEN;
+  t.after(() => {
+    if (previous === undefined) delete process.env.BRIGHTDATA_API_TOKEN;
+    else process.env.BRIGHTDATA_API_TOKEN = previous;
+  });
+  delete process.env.BRIGHTDATA_API_TOKEN;
+  assert.deepEqual(configuredCatalogSources().filter((source) => source.enabled).map((source) => source.id).sort(),
+    ["geekhunter", "gupy", "jobicy", "programathor", "remoteok", "remotive"]);
+  assert.match(configuredCatalogSources().find((source) => source.id === "indeed")?.note ?? "", /BRIGHTDATA_API_TOKEN/);
+  process.env.BRIGHTDATA_API_TOKEN = "fake-test-token";
+  assert.equal(configuredCatalogSources().filter((source) => source.enabled).length, 7);
+});

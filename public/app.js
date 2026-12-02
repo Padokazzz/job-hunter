@@ -55,6 +55,7 @@ function fmtDate(s) {
   if (isNaN(d)) return esc(s);
   return d.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" });
 }
+const sourceLabels = { jobicy: "Jobicy", remoteok: "Remote OK", remotive: "Remotive", gupy: "Gupy", programathor: "Programathor", geekhunter: "GeekHunter", indeed: "Indeed" };
 const classificationLabels = { PRIORITARY: "Prioritária", GOOD: "Boa", SECONDARY: "Secundária", LOW: "Baixa", DISCARD: "Descartada" };
 const workLabels = { REMOTE: "Remoto", HYBRID: "Híbrido", ONSITE: "Presencial", UNKNOWN: "Não informado" };
 const seniorityLabels = { JUNIOR: "Júnior", JUNIOR_PLENO: "Júnior / Pleno", PLENO: "Pleno", SENIOR: "Sênior", UNKNOWN: "Não informada" };
@@ -112,10 +113,16 @@ function showPage(name) {
   if (name === "applications") { restoreApplicationFilters(); loadApplications(); }
   if (name === "settings") loadSettings();
 }
+const navigation = $("#nav");
+const moreButton = $("#nav-more");
+const mobileNavigation = matchMedia("(max-width: 768px)");
+
 $$("#nav a").forEach((a) => a.addEventListener("click", (e) => {
   e.preventDefault();
+  const fromMobileMenu = mobileNavigation.matches && a.closest("#nav-more-links");
   setMoreNavigation(false);
   location.hash = a.dataset.page;
+  if (fromMobileMenu) $("#page-title").focus({ preventScroll: true });
 }));
 window.addEventListener("hashchange", () => {
   const p = currentPage();
@@ -127,17 +134,23 @@ window.addEventListener("hashchange", () => {
 });
 
 function setMoreNavigation(open) {
-  $("#nav").classList.toggle("is-open", open);
-  $("#nav-more").setAttribute("aria-expanded", String(open));
+  navigation.classList.toggle("is-open", open);
+  moreButton.setAttribute("aria-expanded", String(open));
 }
 
-$("#nav-more").addEventListener("click", () => setMoreNavigation($("#nav-more").getAttribute("aria-expanded") !== "true"));
+moreButton.addEventListener("click", () => setMoreNavigation(!navigation.classList.contains("is-open")));
+mobileNavigation.addEventListener("change", () => setMoreNavigation(false));
+function closeMoreOutside(event) {
+  if (!navigation.contains(event.target)) setMoreNavigation(false);
+}
+document.addEventListener("pointerdown", closeMoreOutside);
+document.addEventListener("focusin", closeMoreOutside);
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
     if ($("#drawer").classList.contains("active") && !$("#application-editor").open) closeDrawer();
-    if ($("#nav-more").getAttribute("aria-expanded") === "true") {
+    if (navigation.classList.contains("is-open")) {
       setMoreNavigation(false);
-      $("#nav-more").focus();
+      moreButton.focus();
     }
   }
 });
@@ -215,7 +228,7 @@ async function loadDashboard() {
       recentEl.innerHTML = `<div class="recommendation-list">${recentJobs.slice(0, 6).map((job) => `
         <button type="button" class="recommendation" data-recommended-job="${esc(job.id)}">
           <span class="company-mark" aria-hidden="true">${esc((job.company || job.title || "?").trim().slice(0, 1).toUpperCase())}</span>
-          <span class="recommendation-copy"><strong>${esc(job.title)}</strong><small>${esc([job.company, job.location].filter(Boolean).join(" · "))}</small></span>
+          <span class="recommendation-copy"><strong>${esc(job.title)}</strong><small>${esc([job.company, job.location, sourceLabels[job.sourceId]].filter(Boolean).join(" · "))}</small></span>
           <span class="recommendation-score"><span class="score-badge ${scoreClass(job.score)}">${job.score}</span><small>aderência</small></span>
         </button>`).join("")}</div>`;
     }
@@ -419,7 +432,7 @@ function renderJobs(start = 0) {
     <tr data-idx="${idx}">
       <td class="title-cell">
         ${j.url ? `<a href="${safeLink(j.url)}" target="_blank" rel="noopener" class="job-link" title="Abrir vaga em nova aba">${esc(j.title || "")}</a>` : esc(j.title || "")}
-        <div class="company"><span class="mobile-company">${esc(j.company || "")} · </span>${esc(j.location || "—")}</div>
+        <div class="company"><span class="mobile-company">${esc(j.company || "")} · </span>${esc(j.location || "—")}${sourceLabels[j.sourceId] ? " · " + esc(sourceLabels[j.sourceId]) : ""}</div>
         <div class="job-compact-meta">
           ${classTag(j.classification)}
           <span class="muted">${esc([workLabels[j.workModel], seniorityLabels[j.seniority]].filter(Boolean).join(" · "))}</span>
@@ -615,7 +628,7 @@ function renderDrawer(j) {
   $("#drawer .drawer-body").hidden = false;
   $("#m-title").textContent = j.title || "(sem título)";
   const stack = (j.technologies || []).map((t) => `<span class="pill">${esc(t)}</span>`).join("");
-  $("#m-sub").innerHTML = `${esc(j.company || "")} · ${esc(j.location || "")} · ${esc(j.workModel || "")} · ${esc(j.seniority || "")} · ${classTag(j.classification)} · ${statusTag(j.status)} · Score ${j.score != null ? j.score : ""}`;
+  $("#m-sub").innerHTML = `${esc(j.company || "")} · ${esc(j.location || "")} · ${esc(sourceLabels[j.sourceId] || j.sourceId || "")} · ${esc(j.workModel || "")} · ${esc(j.seniority || "")} · ${classTag(j.classification)} · ${statusTag(j.status)} · Score ${j.score != null ? j.score : ""}`;
   if (j.expiresAt) {
     const deadline = document.createElement("div");
     deadline.className = "muted";
@@ -881,7 +894,7 @@ async function loadReportDetail(id) {
     const bdHtml = Object.entries(bd).map(([k, v]) => `<span class="pill">${esc(k)}: ${v}</span>`).join(" ") || "—";
     const jobsHtml = (r.topJobs || []).map((j) => `
       <div style="margin-bottom:8px"><a href="${safeLink(j.url || "#")}" target="_blank" rel="noopener">${esc(j.title || "")}</a><br/>
-      <span class="muted">${esc(j.company || "")} · score ${j.score != null ? j.score : ""}</span></div>`).join("") || '<div class="muted">—</div>';
+      <span class="muted">${esc([j.company, sourceLabels[j.sourceId]].filter(Boolean).join(" · "))} · score ${j.score != null ? j.score : ""}</span></div>`).join("") || '<div class="muted">—</div>';
     $("#report-detail-content").innerHTML = `
       <p><strong>Data:</strong> ${esc(r.date || "")}</p>
       <p><strong>Total encontrado:</strong> ${r.totalFound != null ? r.totalFound : ""} · <strong>Relevante:</strong> ${r.totalRelevant != null ? r.totalRelevant : ""}</p>

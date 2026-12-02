@@ -1,5 +1,5 @@
 import type { RawJob } from "../jobs/normalize.js";
-import type { SourceAdapter } from "./types.js";
+import type { CollectionOptions, SourceAdapter } from "./types.js";
 import { logger } from "../shared/logger.js";
 import { callMcpTool } from "../mcp/http-client.js";
 
@@ -134,7 +134,7 @@ export class IndeedSource implements SourceAdapter {
   readonly enabled = true;
   note = "Indeed via MCP da Bright Data (scrape generico de pagina publica). Requer BRIGHTDATA_API_TOKEN.";
 
-  async collect(): Promise<RawJob[]> {
+  async collect({ strict, signal, terms }: CollectionOptions = {}): Promise<RawJob[]> {
     const token = process.env.BRIGHTDATA_API_TOKEN;
     if (!token) {
       logger.warn("[indeed] BRIGHTDATA_API_TOKEN ausente — fonte inativa.");
@@ -142,11 +142,15 @@ export class IndeedSource implements SourceAdapter {
     }
     const seen = new Set<string>();
     const jobs: RawJob[] = [];
-    for (const q of QUERIES) {
-      const target = `https://www.indeed.com/jobs?q=${encodeURIComponent(q)}&remotejob=remote&sort=date`;
+    let successful = 0;
+    for (const q of terms ?? QUERIES) {
+      if (signal?.aborted) break;
+      const target = `https://www.indeed.com/jobs?q=${encodeURIComponent(q)}${terms ? "" : "&remotejob=remote"}&sort=date`;
       let md: unknown;
       try {
-        md = await callMcpTool({ url: BD_URL, token, tool: "scrape_as_markdown", args: { url: target } });
+        md = await callMcpTool({ url: BD_URL, token, tool: "scrape_as_markdown", args: { url: target }, signal });
+        if (md == null) throw new Error("Resposta vazia do Indeed.");
+        successful++;
       } catch (e) {
         logger.error(`[indeed] erro na query "${q}": ${(e as Error).message}`);
         continue;
@@ -156,9 +160,10 @@ export class IndeedSource implements SourceAdapter {
       for (const job of parseIndeedMarkdown(text)) {
         if (!job.url || seen.has(job.url)) continue;
         seen.add(job.url);
-        jobs.push(job);
+        jobs.push(terms ? { ...job, workModel: undefined } : job);
       }
     }
+    if (strict && !successful) throw new Error("As buscas do Indeed falharam.");
     logger.info(`[indeed] ${jobs.length} vagas (Bright Data scrape)`);
     return jobs;
   }

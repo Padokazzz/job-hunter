@@ -13,6 +13,7 @@ export interface McpCallOptions {
   tokenQuery?: string;
   tool: string;
   args: Record<string, unknown>;
+  signal?: AbortSignal;
 }
 
 interface McpResponse {
@@ -32,7 +33,7 @@ function endpoint(opts: { url: string; token?: string; tokenQuery?: string }): s
 }
 
 async function post(
-  opts: { url: string; token?: string; tokenQuery?: string },
+  opts: { url: string; token?: string; tokenQuery?: string; signal?: AbortSignal },
   body: unknown,
   session: Session,
 ): Promise<unknown> {
@@ -41,7 +42,9 @@ async function post(
     Accept: "application/json, text/event-stream",
   };
   if (session.sessionId) headers["Mcp-Session-Id"] = session.sessionId;
+  const timeout = AbortSignal.timeout(15_000);
   const res = await fetch(endpoint(opts), {
+    signal: opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout,
     method: "POST",
     headers,
     body: JSON.stringify(body),
@@ -99,6 +102,7 @@ export async function callMcpTool(opts: McpCallOptions): Promise<unknown | null>
     method: "tools/call",
     params: { name: opts.tool, arguments: opts.args },
   }, session)) as McpResponse | null;
+  if (r?.error) throw new Error("MCP: a ferramenta retornou um erro.");
   const text = r?.result?.content?.[0]?.text;
   if (!text) return null;
   try {

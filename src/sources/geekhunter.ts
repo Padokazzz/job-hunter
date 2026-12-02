@@ -1,10 +1,8 @@
 import type { RawJob } from "../jobs/normalize.js";
-import type { SourceAdapter } from "./types.js";
+import { sourceTimeout, type CollectionOptions, type SourceAdapter } from "./types.js";
 import { logger } from "../shared/logger.js";
 
-// GeekHunter: SPA (React/Next) — o HTML estatico nao contem os cards.
-// Usamos Playwright (browser headless) para renderizar e extrair os cards.
-// O envio por browser nunca contorna CAPTCHA/anti-bot e e somente leitura.
+// O portal público entrega cartões renderizados no HTML inicial.
 const BASE = "https://www.geekhunter.com/pt/vagas";
 
 interface RawCard {
@@ -86,63 +84,44 @@ export function parseCard(c: RawCard): RawJob | null {
   };
 }
 
+function textFromHtml(value: string) {
+  return value.replace(/<[^>]*>/g, "").replace(/&amp;/g, "&").replace(/&quot;/g, '"')
+    .replace(/&#x27;|&#39;/g, "'").replace(/&nbsp;/g, " ").trim();
+}
+
+export function parseGeekHunterListing(html: string): RawJob[] {
+  const jobs: RawJob[] = [];
+  const cards = html.matchAll(/<li\b[^>]*\bid="job-[^"]+"[^>]*>([\s\S]*?)<\/li>/gi);
+  for (const [, body = ""] of cards) {
+    const heading = /<h3\b[^>]*>[\s\S]*?<a\b[^>]*\bhref="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i.exec(body);
+    if (!heading?.[1] || !heading[2] || !URL.canParse(heading[1], BASE)) continue;
+    const href = new URL(heading[1], BASE);
+    if (href.hostname !== new URL(BASE).hostname || href.protocol !== "https:") continue;
+    const paragraphs = [...body.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)]
+      .map(([, value = ""]) => textFromHtml(value)).filter(Boolean);
+    const job = parseCard({ href: href.href, title: textFromHtml(heading[2]), ps: paragraphs, text: paragraphs });
+    if (job) jobs.push(job);
+  }
+  return jobs;
+}
+
 export class GeekHunterSource implements SourceAdapter {
   readonly id = "geekhunter";
   readonly name = "GeekHunter";
   readonly enabled = true;
-  note = "Coletor baseado em browser (Playwright) do GeekHunter (SPA).";
+  note = "Vagas públicas da página da GeekHunter.";
 
-  async collect(): Promise<RawJob[]> {
-    let chromium: typeof import("playwright")["chromium"] | null = null;
+  async collect({ strict, signal }: CollectionOptions = {}): Promise<RawJob[]> {
     try {
-      chromium = (await import("playwright")).chromium;
-    } catch (e) {
-      this.note = "Playwright nao instalado — GeekHunter desabilitado.";
-      logger.warn("[geekhunter] Playwright indisponivel; fonte desabilitada (retorna vazio).");
-      return [];
-    }
-
-    let browser;
-    try {
-      browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] });
-    } catch (e) {
-      logger.warn(`[geekhunter] falha ao iniciar o browser: ${(e as Error).message}`);
-      return [];
-    }
-
-    try {
-      const page = await browser.newPage({
-        userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36",
-      });
-      await page.goto(BASE, { waitUntil: "networkidle", timeout: 60000 });
-      await page.waitForSelector('li[id^="job-"]', { timeout: 30000 });
-
-      // Rola a pagina para tentar carregar mais cards (lazy/infinite scroll).
-      for (let i = 0; i < 3; i++) {
-        await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-        await page.waitForTimeout(800);
-      }
-
-      const cards: RawCard[] = await page.evaluate(() => {
-        const nodes = Array.from(document.querySelectorAll('li[id^="job-"]')) as Array<HTMLElement>;
-        return nodes.map((card) => {
-          const a = card.querySelector("h3 a") as HTMLElement | null;
-          const href = a ? (a.getAttribute("href") || "") : "";
-          const title = a ? a.innerText.trim() : "";
-          const ps = Array.from(card.querySelectorAll("p") as NodeListOf<HTMLElement>).map((p) => p.innerText.trim()).filter(Boolean);
-          const text = card.innerText.split("\n").map((s) => s.trim()).filter(Boolean);
-          return { href, title, ps, text };
-        });
-      });
-
-      const jobs = cards.map(parseCard).filter((j): j is RawJob => j !== null);
-      logger.info(`[geekhunter] ${jobs.length} vagas extraidas (browser)`);
+      const response = await fetch(BASE, { signal: sourceTimeout(signal) });
+      if (!response.ok) throw new Error(`GeekHunter HTTP ${response.status}`);
+      const jobs = parseGeekHunterListing(await response.text());
+      if (!jobs.length) throw new Error("Nenhum cartão de vaga encontrado.");
       return jobs;
-    } catch (e) {
-      logger.warn(`[geekhunter] erro na coleta: ${(e as Error).message}`);
+    } catch (error) {
+      if (strict) throw error;
+      logger.warn("[geekhunter] Falha ao ler as vagas públicas.");
       return [];
-    } finally {
-      await browser.close();
     }
   }
 }
