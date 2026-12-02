@@ -65,23 +65,47 @@ async function syncJobicyStatus(signal: AbortSignal, now: Date) {
 
 const cooldownMs = 5 * 60_000;
 const collectionLimitMs = 3 * 60_000;
-const indeedQuotaId = 2;
+const indeedSnapshotMaxAgeMs = 2 * 86400_000;
+const indeedDailyLimit = 2;
 
-async function reserveIndeedCollection(now: Date) {
-  const idle = new Date(0);
-  const nextDay = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
-  await prisma.catalogCollection.createMany({
-    data: [{ id: indeedQuotaId, status: "IDLE", leaseUntil: idle, retryAfter: idle }],
-    skipDuplicates: true,
+async function readIndeedState(accountId: string, now: Date) {
+  const row = await prisma.account.findUniqueOrThrow({
+    where: { id: accountId }, select: { indeedCollection: true },
   });
-  const reservation = await prisma.catalogCollection.updateMany({
-    where: { id: indeedQuotaId, retryAfter: { lte: now } },
-    data: { retryAfter: nextDay },
-  });
-  return reservation.count === 1;
+  const value = row.indeedCollection;
+  const state = value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  const day = now.toISOString().slice(0, 10);
+  const successes = state.day === day && typeof state.successes === "number" ? state.successes : 0;
+  const snapshotId = typeof state.snapshotId === "string" && /^[a-zA-Z0-9_-]{1,100}$/.test(state.snapshotId) &&
+    typeof state.submittedAt === "number" && +now - state.submittedAt < indeedSnapshotMaxAgeMs
+    ? state.snapshotId : undefined;
+  return { day, successes, snapshotId };
 }
 
-async function collect() {
+async function prepareIndeedCollection(accountId: string, now: Date) {
+  const { day, successes, snapshotId } = await readIndeedState(accountId, now);
+  if (!snapshotId && successes >= indeedDailyLimit) return null;
+  const update = async (indeedCollection: import("@prisma/client").Prisma.InputJsonObject) => {
+    await prisma.account.update({ where: { id: accountId }, data: { indeedCollection }, select: { id: true } });
+  };
+  return {
+    snapshotId,
+    save: (id: string) => update({ day, successes, snapshotId: id, submittedAt: +now }),
+    discard: () => update({ day, successes }),
+  };
+}
+
+async function finishIndeedCollection(accountId: string, jobs: RawJob[], now: Date) {
+  const { day, successes } = await readIndeedState(accountId, now);
+  const returnedAvailableJobs = jobs.some((job) => !job.expiresAt || job.expiresAt > now);
+  await prisma.account.update({
+    where: { id: accountId },
+    data: { indeedCollection: { day, successes: Math.min(indeedDailyLimit, successes + Number(returnedAvailableJobs)) } },
+    select: { id: true },
+  });
+}
+
+async function collect(accountId?: string) {
   const signal = AbortSignal.timeout(collectionLimitMs);
   const sources = configuredCatalogSources().filter((source) => source.enabled);
   const lastSeenAt = new Date();
@@ -90,8 +114,10 @@ async function collect() {
   // Fontes independentes usam I/O em paralelo, mas as gravações usam o pool em série.
   const sourceSignal = AbortSignal.any([signal, AbortSignal.timeout(110_000)]);
   const fetched = await Promise.allSettled(sources.map(async (source) => {
-    if (source.id === "indeed" && !await reserveIndeedCollection(lastSeenAt)) return null;
-    return source.collect(sourceSignal);
+    if (source.id !== "indeed") return source.collect(sourceSignal);
+    if (!accountId) return null;
+    const checkpoint = await prepareIndeedCollection(accountId, lastSeenAt);
+    return checkpoint ? source.collect(sourceSignal, checkpoint) : null;
   }));
   let attempted = 0;
   for (const [index, source] of sources.entries()) {
@@ -101,6 +127,7 @@ async function collect() {
     try {
       if (result?.status !== "fulfilled" || result.value === null) throw result?.status === "rejected" ? result.reason : undefined;
       const count = await saveCatalog(result.value, lastSeenAt);
+      if (source.id === "indeed" && accountId) await finishIndeedCollection(accountId, result.value, new Date());
       console.log(`[catálogo] ${source.name}: ${count} vagas atualizadas.`);
       successful++;
       results.push({ id: source.id, status: "OK", jobsFound: count });
@@ -132,7 +159,7 @@ export async function collectionStatus() {
   return { status: expired ? "FAILED" : state.status, retryAfter: state.retryAfter };
 }
 
-export async function startCollection() {
+export async function startCollection(accountId?: string) {
   const now = new Date();
   const idle = new Date(0);
   const leaseUntil = new Date(now.getTime() + collectionLimitMs + 60_000);
@@ -147,7 +174,7 @@ export async function startCollection() {
   if (!claimed.count) return { state: await collectionStatus(), completion: null };
 
   const completion = (async () => {
-    const status = await collect().catch(() => {
+    const status = await collect(accountId).catch(() => {
       console.error("[catálogo] Falha ao atualizar o catálogo.");
       return "FAILED";
     });

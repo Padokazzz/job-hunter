@@ -350,8 +350,8 @@ await app.register(async (privateApi) => {
   dashboardRoutes(privateApi);
 
   privateApi.get("/jobs/collection", async () => collectionStatus());
-  privateApi.post("/jobs/collection", async (_req, reply) => {
-    const { state, completion } = await startCollection();
+  privateApi.post("/jobs/collection", async (req, reply) => {
+    const { state, completion } = await startCollection(req.accountId);
     return reply.code(completion || state.status === "RUNNING" ? 202 : 200).send(state);
   });
 

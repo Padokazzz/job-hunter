@@ -30,7 +30,13 @@ export function parseIndeedRecords(records: unknown[], now: Date): RawJob[] {
   });
 }
 
-export async function collectIndeedScraper(token: string, signal: AbortSignal): Promise<RawJob[]> {
+export interface IndeedCheckpoint {
+  snapshotId?: string;
+  save?: (id: string) => Promise<void>;
+  discard?: () => Promise<void>;
+}
+
+export async function collectIndeedScraper(token: string, signal: AbortSignal, checkpoint: IndeedCheckpoint = {}): Promise<RawJob[]> {
   if (/\s|:\/\//.test(token)) throw new CatalogSourceError("Configure BRIGHTDATA_API_TOKEN com a chave da API.");
   const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
   const trigger = new URL("trigger", endpoint);
@@ -48,29 +54,37 @@ export async function collectIndeedScraper(token: string, signal: AbortSignal): 
     }
     return response;
   };
+  let snapshotId = checkpoint.snapshotId;
   try {
-    const submitted = await (await request(trigger, {
-      method: "POST",
-      body: JSON.stringify(terms.map((keyword_search) => ({
-        country: "BR", domain: "br.indeed.com", keyword_search,
-        location: process.env.BRIGHTDATA_INDEED_LOCATION?.trim() || "São Paulo, SP",
-        date_posted: "Last 7 days", posted_by: "", location_radius: "",
-      }))),
-    })).json();
-    const id = submitted?.snapshot_id;
-    if (typeof id !== "string" || !/^[a-zA-Z0-9_-]{1,100}$/.test(id)) {
-      throw new CatalogSourceError("A Bright Data não retornou um identificador de coleta.");
+    if (!snapshotId) {
+      const submitted = await (await request(trigger, {
+        method: "POST",
+        body: JSON.stringify(terms.map((keyword_search) => ({
+          country: "BR", domain: "br.indeed.com", keyword_search,
+          location: process.env.BRIGHTDATA_INDEED_LOCATION?.trim() || "São Paulo, SP",
+          date_posted: "Last 7 days", posted_by: "", location_radius: "",
+        }))),
+      })).json();
+      const id = submitted?.snapshot_id;
+      if (typeof id !== "string" || !/^[a-zA-Z0-9_-]{1,100}$/.test(id)) {
+        throw new CatalogSourceError("A Bright Data não retornou um identificador de coleta.");
+      }
+      await checkpoint.save?.(id);
+      snapshotId = id;
     }
-    const progressUrl = new URL(`progress/${id}`, endpoint);
+    const progressUrl = new URL(`progress/${snapshotId}`, endpoint);
     for (;;) {
       const progress = await (await request(progressUrl)).json();
       if (progress?.status === "ready") break;
+      if (["failed", "canceled", "cancelled", "expired"].includes(progress?.status)) {
+        await checkpoint.discard?.();
+      }
       if (!["starting", "running", "closing", "pending"].includes(progress?.status)) {
         throw new CatalogSourceError("A Bright Data encerrou a coleta do Indeed sem disponibilizar o resultado.");
       }
       await delay(5_000, undefined, { signal });
     }
-    const snapshot = await (await request(new URL(`snapshot/${id}?format=json`, endpoint))).json();
+    const snapshot = await (await request(new URL(`snapshot/${snapshotId}?format=json`, endpoint))).json();
     if (!Array.isArray(snapshot)) throw new CatalogSourceError("Formato do resultado do Indeed não reconhecido.");
     const jobs = parseIndeedRecords(snapshot, new Date());
     if (!jobs.length && snapshot.some((row) => row?.error || row?.error_code)) {
@@ -79,7 +93,11 @@ export async function collectIndeedScraper(token: string, signal: AbortSignal): 
     return jobs;
   } catch (error) {
     if (error instanceof CatalogSourceError) throw error;
-    if (signal.aborted) throw new CatalogSourceError("A Bright Data não concluiu a coleta do Indeed dentro do prazo.");
+    if (signal.aborted) {
+      throw new CatalogSourceError(snapshotId
+        ? "A Bright Data ainda está processando o Indeed. A próxima coleta retoma a busca em andamento."
+        : "A Bright Data não respondeu ao iniciar a coleta do Indeed.");
+    }
     throw new CatalogSourceError("Falha ao consultar a API do Indeed na Bright Data.");
   }
 }

@@ -30,3 +30,14 @@ test("Indeed limita a descoberta por palavra-chave, baixa o snapshot e reconhece
   assert.equal(jobs[0]?.title, "Analista Financeiro");
   assert.ok(jobs[0]?.expiresAt && +jobs[0].expiresAt <= Date.now());
 });
+
+test("Indeed retoma um snapshot salvo sem disparar nova busca", async (t) => {
+  const paths: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: URL, options: RequestInit) => {
+    assert.equal(options.method, undefined);
+    paths.push(url.pathname);
+    return Response.json(url.pathname.includes("/progress/") ? { status: "ready" } : []);
+  });
+  await collectIndeedScraper("fixture-token", AbortSignal.timeout(5000), { snapshotId: "sd_saved" });
+  assert.deepEqual(paths, ["/datasets/v3/progress/sd_saved", "/datasets/v3/snapshot/sd_saved"]);
+});
