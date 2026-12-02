@@ -72,7 +72,6 @@ function extractPracticalTechs(text: string): string[] {
     if (/(experiência|experience|trabalho|profissional|emprego|atuação|cargo|função)/i.test(lower)) {
       inExperienceSection = true;
       sectionCount++;
-      console.log(`[generate] Seção de experiência encontrada: "${line.trim().substring(0, 50)}"`);
       continue;
     }
 
@@ -88,7 +87,6 @@ function extractPracticalTechs(text: string): string[] {
         for (const pattern of patterns) {
           if (pattern.test(line) && !practicalTechs.includes(tech)) {
             practicalTechs.push(tech);
-            console.log(`[generate] Tech prática encontrada: ${tech} na linha: "${line.trim().substring(0, 40)}"`);
           }
         }
       }
@@ -150,7 +148,6 @@ async function getActiveResumeData(): Promise<ActiveResumeData | null> {
     // Extrair tecnologias usadas em projetos reais
     const practicalTechs = extractPracticalTechs(text);
 
-    console.log(`[generate] Currículo carregado: ${technologies.length} tecnologias, ${practicalTechs.length} práticas, nome: ${extractedName}`);
 
     return {
       name: extractedName,
@@ -294,9 +291,6 @@ function generateJobSpecificText(
       resume.textContent
     );
     console.log(`[generate] Experiências correspondentes: ${matchingExps.length}`);
-    if (matchingExps.length > 0 && matchingExps[0]) {
-      console.log(`[generate] Primeira experiência: ${matchingExps[0].substring(0, 60)}`);
-    }
 
     const highlights: string[] = [];
 

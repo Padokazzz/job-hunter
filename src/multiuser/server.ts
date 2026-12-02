@@ -12,6 +12,7 @@ import { googleEnabled, googleRoutes } from "./google.js";
 import { dashboardRoutes } from "./dashboard.js";
 import { resumeRoutes } from "./resumes.js";
 import { publicJobsRoutes } from "./public-jobs.js";
+import { authenticationAddress, createAuthLimits } from "./auth-limits.js";
 
 const port = Number(process.env.PORT ?? process.env.DASHBOARD_PORT ?? 3000);
 const renderUrl = process.env.RENDER_EXTERNAL_URL;
@@ -72,7 +73,10 @@ app.setErrorHandler((error, req, reply) => {
   const failure = error as { statusCode?: number; code?: string };
   const status = failure.statusCode ?? 500;
   if (status >= 500) console.error("Falha na requisição", req.method, req.routeOptions.url, failure.code);
-  return reply.code(status).send({ error: status === 413 ? "Arquivo ou requisição acima do limite." : "Não foi possível concluir a operação." });
+  const message = status === 413 ? "Arquivo ou requisição acima do limite."
+    : failure.code === "INVALID_FILTERS" ? "Confira os filtros e os limites dos campos."
+      : "Não foi possível concluir a operação.";
+  return reply.code(status).send({ error: message });
 });
 
 function sessionKey(header?: string) {
@@ -80,26 +84,22 @@ function sessionKey(header?: string) {
   return token && /^[a-f0-9]{64}$/.test(token) ? hashToken(token) : undefined;
 }
 
-const attempts = new Map<string, { count: number; expires: number }>();
+const authLimits = createAuthLimits();
 const recoveryCooldown = new Map<string, number>();
-let authInFlight = 0;
 const cleanup = setInterval(() => {
   const now = Date.now();
-  for (const [ip, entry] of attempts) if (entry.expires <= now) attempts.delete(ip);
+  authLimits.cleanup(now);
   for (const [key, expires] of recoveryCooldown) if (expires <= now) recoveryCooldown.delete(key);
 }, 60_000);
 cleanup.unref();
 let nextSessionCleanup = 0;
 
-function beginAuthAttempt(ip: string) {
-  const now = Date.now();
-  const prior = attempts.get(ip);
-  const entry = prior && prior.expires > now ? prior : { count: 0, expires: now + 15 * 60_000 };
-  if (entry.count >= 20 || authInFlight >= 4 || (!prior && attempts.size >= 10_000)) return false;
-  entry.count++;
-  attempts.set(ip, entry);
-  authInFlight++;
-  return true;
+function allowAuthAttempt(req: FastifyRequest, reply: FastifyReply, accountKey?: string) {
+  const ip = authenticationAddress(req.ip, req.headers["cf-connecting-ip"], process.env.RENDER === "true");
+  const retry = authLimits.begin(ip, accountKey);
+  if (!retry) return true;
+  void reply.header("Retry-After", retry).code(429).send({ error: "Muitas tentativas. Tente novamente mais tarde." });
+  return false;
 }
 
 function cleanupExpiredSessions(now: number) {
@@ -189,7 +189,7 @@ if (managedAuth) {
   app.post("/api/auth/recovery", async (req, reply) => {
     const email = normalizedEmail((req.body as { email?: unknown } | undefined)?.email);
     if (!email) return reply.code(400).send({ error: "Informe um e-mail válido." });
-    if (!beginAuthAttempt(req.ip)) return reply.code(429).send({ error: "Aguarde antes de tentar novamente." });
+    if (!allowAuthAttempt(req, reply)) return;
     try {
       const key = hashToken(email);
       const now = Date.now();
@@ -204,7 +204,7 @@ if (managedAuth) {
     } catch {
       return reply.code(503).send({ error: "Não foi possível solicitar o e-mail agora. Tente novamente mais tarde." });
     } finally {
-      authInFlight--;
+      authLimits.finish();
     }
   });
 
@@ -223,7 +223,7 @@ if (managedAuth) {
       if (confirm && password !== data.confirmation) {
         return reply.code(400).send({ error: "As senhas precisam ser iguais." });
       }
-      if (!beginAuthAttempt(req.ip)) return reply.code(429).send({ error: "Aguarde antes de tentar novamente." });
+      if (!allowAuthAttempt(req, reply)) return;
       try {
         const verified = await resetPasswordWithCode(code);
         if (verified.status === 429) return reply.code(429).send({ error: "Aguarde antes de tentar novamente." });
@@ -250,7 +250,7 @@ if (managedAuth) {
       } catch {
         return reply.code(503).send({ error: "Validação temporariamente indisponível." });
       } finally {
-        authInFlight--;
+        authLimits.finish();
       }
     });
   }
@@ -268,7 +268,8 @@ for (const action of ["login", "register", "resend"] as const) {
     if (action === "register" && password !== body?.confirmation) {
       return reply.code(400).send({ error: "As senhas precisam ser iguais." });
     }
-    if (!beginAuthAttempt(req.ip)) return reply.code(429).send({ error: "Muitas tentativas. Tente novamente mais tarde." });
+    const accountKey = action === "login" ? hashToken(email) : undefined;
+    if (!allowAuthAttempt(req, reply, accountKey)) return;
 
     try {
       let accountId: string;
@@ -321,9 +322,10 @@ for (const action of ["login", "register", "resend"] as const) {
       }
 
       await saveSession(req, reply, accountId);
+      if (accountKey) authLimits.acceptLogin(accountKey);
       return reply.send({ email });
     } finally {
-      authInFlight--;
+      authLimits.finish();
     }
   });
 }

@@ -1,15 +1,9 @@
 import type { RawJob } from "../jobs/normalize.js";
 import type { CollectionOptions, SourceAdapter } from "./types.js";
 import { logger } from "../shared/logger.js";
-import { callMcpTool } from "../mcp/http-client.js";
+import { callMcpTool, McpRequestError } from "../mcp/http-client.js";
 
-// Indeed via MCP da Bright Data (dados PUBLICOS). O endpoint generico da Bright
-// Data expoe ferramentas de scrape (scrape_as_markdown), nao uma ferramenta
-// dedicada do Indeed. Entao raspamos a pagina de busca do Indeed (US) e
-// extraimos os cards do markdown. O anti-bot fica por conta da Bright Data.
-// OBR: br.indeed.com retorna vazio (bloqueado); usamos www.indeed.com.
-// Requer BRIGHTDATA_API_TOKEN. Sem o token a fonte fica inativa.
-
+// Usa as ferramentas de páginas e busca pública do MCP da Bright Data.
 const BD_URL = "https://mcp.brightdata.com/mcp";
 const QUERIES = [
   "flutter",
@@ -72,20 +66,30 @@ function unwrap(md: string): string {
   return w?.[1] ?? md;
 }
 
+function indeedJobUrl(href: string, base = "https://www.indeed.com") {
+  if (!URL.canParse(href, base)) return null;
+  const url = new URL(href, base);
+  if (url.protocol !== "https:" || !["www.indeed.com", "indeed.com", "br.indeed.com"].includes(url.hostname) ||
+      url.username || url.password || !/^\/(?:rc\/clk|pagead\/clk|viewjob|jobs\/view(?:\/[^/]+)?)$/.test(url.pathname)) return null;
+  const id = url.searchParams.get("jk");
+  if (!id || !/^[A-Za-z0-9_-]{1,64}$/.test(id)) return null;
+  const host = url.hostname === "br.indeed.com" ? url.hostname : "www.indeed.com";
+  return `https://${host}/viewjob?jk=${id}`;
+}
+
 // Extrai vagas do markdown de uma pagina de busca do Indeed.
 export function parseIndeedMarkdown(md: string): RawJob[] {
   // O markdown escapa '&' como '\&'; normalizamos para extrair o jk limpo.
   const body = unwrap(md).replace(/\\&/g, "&");
-  const titleRe = /\[([^\]]+)\]\((\/rc\/clk\?jk=[^)]+|\/viewjob\?jk=[^)]+)\)/g;
-  const titles: { title: string; jk: string; pos: number }[] = [];
+  const titleRe = /\[([^\]]+)\]\(([^)\s]+)\)/g;
+  const titles: { title: string; url: string; pos: number }[] = [];
   let m: RegExpExecArray | null;
   while ((m = titleRe.exec(body))) {
     const title = m[1];
     const jkUrl = m[2];
     if (!title || !jkUrl) continue;
-    const jk = jkUrl.match(/jk=([^&]+)/)?.[1] ?? "";
-    if (!jk) continue;
-    titles.push({ title: title.trim(), jk, pos: m.index });
+    const url = indeedJobUrl(jkUrl);
+    if (url) titles.push({ title: title.trim(), url, pos: m.index });
   }
   const footerRe = /View all \[([^\]]+) jobs in ([^\]]+)\]/g;
   const footers: { company: string; location: string; pos: number }[] = [];
@@ -105,10 +109,9 @@ export function parseIndeedMarkdown(md: string): RawJob[] {
       fi++;
     }
     const f = footers[fi];
-    const end = f ? f.pos : body.length;
+    const end = f?.pos ?? body.length;
     const chunk = stripMd(body.slice(t.pos, end)).replace(t.title, "").trim();
-    const url = `https://www.indeed.com/viewjob?jk=${t.jk}`;
-    // A busca e remotejob=remote, entao todas sao remotas.
+    const url = t.url;
     jobs.push({
       source: "indeed",
       externalId: url,
@@ -128,43 +131,91 @@ export function parseIndeedMarkdown(md: string): RawJob[] {
   return jobs;
 }
 
+function markdownContent(result: unknown) {
+  if (typeof result === "string") return result;
+  const response = result as { content?: unknown } | null;
+  return typeof response?.content === "string" ? response.content : "";
+}
+
+export function parseIndeedSearch(result: unknown): RawJob[] {
+  const response = result as { organic?: unknown[]; organic_results?: unknown[]; results?: unknown[] } | null;
+  const rows = Array.isArray(result) ? result : response?.organic ?? response?.organic_results ?? response?.results;
+  if (!Array.isArray(rows)) return [];
+  return rows.flatMap((item) => {
+    const entry = item as { link?: unknown; url?: unknown; title?: unknown; description?: unknown; snippet?: unknown } | null;
+    const link = entry?.link ?? entry?.url;
+    if (typeof link !== "string" || typeof entry?.title !== "string") return [];
+    const url = indeedJobUrl(link);
+    const title = stripMd(entry.title).replace(/\s*[-|]\s*Indeed(?:\.com)?$/i, "").trim();
+    if (!url || !title) return [];
+    const description = entry.description ?? entry.snippet;
+    return [{
+      source: "indeed", externalId: url, url, title, company: "Desconhecida",
+      description: typeof description === "string" ? stripMd(description) : "",
+    }];
+  });
+}
+
+export class IndeedCollectionError extends Error {}
+
+function diagnose(error: unknown) {
+  const status = error instanceof McpRequestError ? error.status : undefined;
+  if (status === 401 || status === 403) return new IndeedCollectionError("Bright Data recusou o token ou a permissão da ferramenta.");
+  if (status === 402 || status === 429) return new IndeedCollectionError("Limite de uso ou saldo da Bright Data atingido.");
+  if (error instanceof Error && ["TimeoutError", "AbortError"].includes(error.name)) {
+    return new IndeedCollectionError("A Bright Data excedeu o tempo limite.");
+  }
+  return new IndeedCollectionError("A Bright Data não retornou listagens do Indeed em um formato reconhecido.");
+}
+
 export class IndeedSource implements SourceAdapter {
   readonly id = "indeed";
   readonly name = "Indeed (Bright Data)";
   readonly enabled = true;
-  note = "Indeed via MCP da Bright Data (scrape generico de pagina publica). Requer BRIGHTDATA_API_TOKEN.";
+  note = "Vagas públicas via Bright Data. Requer BRIGHTDATA_API_TOKEN.";
 
   async collect({ strict, signal, terms }: CollectionOptions = {}): Promise<RawJob[]> {
-    const token = process.env.BRIGHTDATA_API_TOKEN;
+    const token = process.env.BRIGHTDATA_API_TOKEN?.trim();
     if (!token) {
-      logger.warn("[indeed] BRIGHTDATA_API_TOKEN ausente — fonte inativa.");
+      if (strict) throw new IndeedCollectionError("BRIGHTDATA_API_TOKEN não está configurado.");
       return [];
     }
-    const seen = new Set<string>();
-    const jobs: RawJob[] = [];
-    let successful = 0;
+    const jobs = new Map<string, RawJob>();
+    const opts = { url: BD_URL, token, signal, timeoutMs: 38_000 };
+    let lastError: unknown;
     for (const q of terms ?? QUERIES) {
       if (signal?.aborted) break;
-      const target = `https://www.indeed.com/jobs?q=${encodeURIComponent(q)}${terms ? "" : "&remotejob=remote"}&sort=date`;
-      let md: unknown;
       try {
-        md = await callMcpTool({ url: BD_URL, token, tool: "scrape_as_markdown", args: { url: target }, signal });
-        if (md == null) throw new Error("Resposta vazia do Indeed.");
-        successful++;
-      } catch (e) {
-        logger.error(`[indeed] erro na query "${q}": ${(e as Error).message}`);
-        continue;
+        const target = new URL("https://www.indeed.com/jobs");
+        target.searchParams.set("q", q);
+        if (!terms) target.searchParams.set("remotejob", "remote");
+        target.searchParams.set("sort", "date");
+        const result = await callMcpTool({ ...opts, tool: "web_fetch", args: { url: target.href, format: "markdown" } });
+        const batch = parseIndeedMarkdown(markdownContent(result));
+        for (const job of batch) jobs.set(job.url, terms ? { ...job, workModel: undefined } : job);
+        if (batch.length) continue;
+      } catch (error) {
+        lastError = error;
+        const status = error instanceof McpRequestError ? error.status : undefined;
+        if ([401, 402, 403, 429].includes(status ?? 0)) break;
       }
-      const text = typeof md === "string" ? md : JSON.stringify(md);
-      if (process.env.INDEED_DEBUG) logger.info(`[indeed] amostra q="${q}": ${text.slice(0, 400)}`);
-      for (const job of parseIndeedMarkdown(text)) {
-        if (!job.url || seen.has(job.url)) continue;
-        seen.add(job.url);
-        jobs.push(terms ? { ...job, workModel: undefined } : job);
+      if (signal?.aborted) break;
+      try {
+        const result = await callMcpTool({
+          ...opts, tool: "search_engine", args: { query: `site:indeed.com/viewjob ${q} ${terms ? "" : "remote"}`.trim(), time_range: "week" },
+        });
+        for (const job of parseIndeedSearch(result)) jobs.set(job.url, job);
+      } catch (error) {
+        lastError = error;
+        const status = error instanceof McpRequestError ? error.status : undefined;
+        if ([401, 402, 403, 429].includes(status ?? 0)) break;
       }
     }
-    if (strict && !successful) throw new Error("As buscas do Indeed falharam.");
-    logger.info(`[indeed] ${jobs.length} vagas (Bright Data scrape)`);
-    return jobs;
+    if (!jobs.size) {
+      const error = diagnose(lastError);
+      if (strict) throw error;
+      logger.warn(`[indeed] ${error.message}`);
+    }
+    return [...jobs.values()];
   }
 }

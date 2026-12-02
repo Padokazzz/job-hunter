@@ -16,3 +16,10 @@ dash.log
 pipeline.log
 prisma/dev.db
 prisma/dev.db-journal
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+service-account*.json
+**/candidate.local.ts
