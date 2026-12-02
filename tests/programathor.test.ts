@@ -26,3 +26,11 @@ test("não repete uma recusa e devolve o motivo sem o corpo da origem", async (t
   await assert.rejects(new ProgramathorSource().collect({ strict: true }), /recusou o acesso.*HTTP 403/);
   assert.equal(mocked.mock.callCount(), 1);
 });
+
+test("identifica um desafio confirmado pela resposta da Cloudflare", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => new Response(null, {
+    status: 403,
+    headers: { server: "cloudflare", "cf-ray": "a63a53523c5ac71f-GRU", "cf-mitigated": "challenge" },
+  }));
+  await assert.rejects(new ProgramathorSource().collect({ strict: true }), /Cloudflare.*verificação.*HTTP 403/);
+});

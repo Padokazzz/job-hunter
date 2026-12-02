@@ -90,6 +90,17 @@ async function fetchPage(url: string, signal?: AbortSignal) {
       });
       if (response.ok) return await response.text();
       void response.body?.cancel().catch(() => {});
+      if (response.status === 403) {
+        const ray = response.headers.get("cf-ray") ?? "";
+        const edge = /^[a-f0-9]{8,32}(?:-[A-Z]{3})?$/.test(ray) ? ray : undefined;
+        const cloudflare = response.headers.get("server")?.toLowerCase() === "cloudflare";
+        const challenge = response.headers.get("cf-mitigated") === "challenge";
+        const { pathname } = new URL(url);
+        logger.warn(`[programathor] HTTP 403 em ${pathname}` +
+          (cloudflare ? " via Cloudflare" : "") + (challenge ? " (desafio confirmado)" : "") +
+          (edge ? ` | CF-Ray: ${edge}` : ""));
+        if (challenge) throw new CatalogSourceError("A Cloudflare do Programathor exigiu verificação para acessar as vagas (HTTP 403).");
+      }
       const message = response.status === 403 ? "O Programathor recusou o acesso do servidor (HTTP 403)."
         : response.status === 429 ? "O Programathor limitou as consultas (HTTP 429)."
           : `O Programathor retornou HTTP ${response.status}.`;
