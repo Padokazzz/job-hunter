@@ -402,7 +402,7 @@ app.post("/api/jobs/:id/action", async (req, reply) => {
       const submitted = await tx.application.findFirst({
         where: { jobId: id, appliedAt: { not: null } }, orderBy: [{ appliedAt: "asc" }, { id: "asc" }],
       });
-      if (submitted) return { applicationId: submitted.id, status: job.status, alreadySubmitted: true };
+      if (submitted) return { applicationId: submitted.id, status: job.status, appliedAt: submitted.appliedAt, alreadySubmitted: true };
 
       const draft = await tx.application.findFirst({ where: { jobId: id }, orderBy: [{ createdAt: "desc" }, { id: "desc" }] });
       const status = draft && applicationStages.includes(job.status) && job.status !== "APPLICATION_READY"
@@ -412,7 +412,7 @@ app.post("/api/jobs/:id/action", async (req, reply) => {
         ? await tx.application.update({ where: { id: draft.id }, data })
         : await tx.application.create({ data: { ...data, jobId: id } });
       await tx.job.update({ where: { id }, data: { status } });
-      return { applicationId: application.id, status, alreadySubmitted: false };
+      return { applicationId: application.id, status, appliedAt: application.appliedAt, alreadySubmitted: false };
     });
     if (!result) return reply.code(404).send({ error: "Vaga não encontrada." });
     invalidate("jobs:"); invalidate("stats");
