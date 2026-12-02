@@ -142,9 +142,14 @@ for (const [url, file] of [
   ["/app.js", "app.js"], ["/styles.css", "styles.css"],
   ["/conta.js", "multiuser/app.js"], ["/conta.css", "multiuser/styles.css"],
   ["/job-hunter-logo.png", "job-hunter-logo.png"], ["/job-hunter-icon.png", "job-hunter-icon.png"],
+  ["/job-hunter-home-180.png", "job-hunter-home-180.png"],
+  ["/job-hunter-home-192.png", "job-hunter-home-192.png"],
+  ["/job-hunter-home-512.png", "job-hunter-home-512.png"],
 ] as const) {
   app.get(url, async (_req, reply) => reply.sendFile(file));
 }
+app.get("/site.webmanifest", async (_req, reply) =>
+  reply.type("application/manifest+json").sendFile("site.webmanifest"));
 app.get("/api/auth/config", async () => ({ emailConfirmation: managedAuth, googleEnabled }));
 googleRoutes(app, origin, async (req, reply, identity) => {
   const account = await findManagedAccount(identity.localId, identity.email);
