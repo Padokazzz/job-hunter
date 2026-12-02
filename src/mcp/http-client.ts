@@ -39,6 +39,12 @@ export class McpRequestError extends Error {
   }
 }
 
+export class McpTimeoutError extends Error {
+  constructor(readonly method: string) {
+    super("MCP: tempo limite da requisição.");
+  }
+}
+
 function parseEvent(event: string): McpResponse | undefined {
   const data = event.split(/\r?\n/).filter((line) => line.startsWith("data:"))
     .map((line) => line.slice(5).trimStart()).join("\n");
@@ -79,6 +85,7 @@ async function readResponse(response: Response, id: number) {
 }
 
 async function post(opts: ConnectionOptions, body: Record<string, unknown>, session: Session) {
+  const method = String(body.method);
   const endpoint = new URL(opts.url);
   if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password) throw new McpRequestError();
   if (opts.token) endpoint.searchParams.set(opts.tokenQuery ?? "token", opts.token);
@@ -89,18 +96,23 @@ async function post(opts: ConnectionOptions, body: Record<string, unknown>, sess
   if (session.sessionId) headers["Mcp-Session-Id"] = session.sessionId;
   if (session.protocolVersion) headers["MCP-Protocol-Version"] = session.protocolVersion;
   const timeout = AbortSignal.timeout(opts.timeoutMs ?? 15_000);
-  const response = await fetch(endpoint, {
-    signal: opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout,
-    redirect: "error", method: "POST", headers, body: JSON.stringify(body),
-  });
-  if (!response.ok) {
+  const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
+  try {
+    const response = await fetch(endpoint, {
+      signal, redirect: "error", method: "POST", headers, body: JSON.stringify(body),
+    });
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
+      throw new McpRequestError(response.status, method);
+    }
+    session.sessionId = response.headers.get("mcp-session-id") ?? session.sessionId;
+    if (typeof body.id === "number") return await readResponse(response, body.id);
     void response.body?.cancel().catch(() => {});
-    throw new McpRequestError(response.status, typeof body.method === "string" ? body.method : undefined);
+    return null;
+  } catch (error) {
+    if (signal.aborted && !(error instanceof McpRequestError)) throw new McpTimeoutError(method);
+    throw error;
   }
-  session.sessionId = response.headers.get("mcp-session-id") ?? session.sessionId;
-  if (typeof body.id === "number") return readResponse(response, body.id);
-  void response.body?.cancel().catch(() => {});
-  return null;
 }
 
 async function initialize(opts: ConnectionOptions) {
