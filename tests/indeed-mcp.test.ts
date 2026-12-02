@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { IndeedSource } from "../src/sources/indeed.js";
 
-test("Indeed lê web_fetch pelo protocolo MCP e usa a busca pública quando a página não traz vagas", async (t) => {
+test("Indeed lê web_fetch pelo protocolo MCP e usa a busca pública quando a ferramenta recusa acesso", async (t) => {
   const previous = process.env.BRIGHTDATA_API_TOKEN;
   process.env.BRIGHTDATA_API_TOKEN = "fixture-token";
   t.after(() => {
@@ -33,7 +33,7 @@ test("Indeed lê web_fetch pelo protocolo MCP e usa a busca pública quando a p�
           headers: { "content-type": "text/event-stream" },
         });
       }
-      return Response.json({ id: body.id, result: { structuredContent: { content: "Nenhum cartão." } } });
+      return new Response(null, { status: 403 });
     }
     assert.equal(body.params.name, "search_engine");
     return Response.json({ id: body.id, result: { structuredContent: { organic: [

@@ -158,7 +158,7 @@ export function parseIndeedSearch(result: unknown): RawJob[] {
 
 export class IndeedCollectionError extends CatalogSourceError {}
 
-function diagnose(error: unknown) {
+function diagnose(error: unknown, tool?: string) {
   const status = error instanceof McpRequestError ? error.status : undefined;
   if (status === 401 || status === 403) {
     const stage = error instanceof McpRequestError && error.method === "tools/call" ? "na chamada da ferramenta" : "na conexão MCP";
@@ -166,9 +166,15 @@ function diagnose(error: unknown) {
   }
   if (status === 402 || status === 429) return new IndeedCollectionError("Limite de uso ou saldo da Bright Data atingido.");
   if (error instanceof Error && ["TimeoutError", "AbortError"].includes(error.name)) {
-    return new IndeedCollectionError("A Bright Data excedeu o tempo limite.");
+    return new IndeedCollectionError(`A Bright Data excedeu o tempo limite${tool ? ` durante ${tool}` : ""}.`);
   }
   return new IndeedCollectionError("A Bright Data não retornou listagens do Indeed em um formato reconhecido.");
+}
+
+function stopsCollection(error: unknown) {
+  if (!(error instanceof McpRequestError)) return false;
+  return [401, 402, 429].includes(error.status ?? 0) ||
+    (error.status === 403 && error.method !== "tools/call");
 }
 
 export class IndeedSource implements SourceAdapter {
@@ -190,8 +196,14 @@ export class IndeedSource implements SourceAdapter {
       return [];
     }
     const jobs = new Map<string, RawJob>();
-    const opts = { url: BD_URL, token, signal, timeoutMs: 38_000 };
-    let lastError: unknown;
+    const call = (tool: string, args: Record<string, unknown>, budget: number) => {
+      const deadline = AbortSignal.timeout(budget);
+      return callMcpTool({
+        url: BD_URL, token, tool, args,
+        signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+      });
+    };
+    let failure: IndeedCollectionError | undefined;
     for (const q of terms ?? QUERIES) {
       if (signal?.aborted) break;
       try {
@@ -199,29 +211,27 @@ export class IndeedSource implements SourceAdapter {
         target.searchParams.set("q", q);
         if (!terms) target.searchParams.set("remotejob", "remote");
         target.searchParams.set("sort", "date");
-        const result = await callMcpTool({ ...opts, tool: "web_fetch", args: { url: target.href, format: "markdown" } });
+        const result = await call("web_fetch", { url: target.href, format: "markdown" }, 9_000);
         const batch = parseIndeedMarkdown(markdownContent(result));
         for (const job of batch) jobs.set(job.url, terms ? { ...job, workModel: undefined } : job);
         if (batch.length) continue;
       } catch (error) {
-        lastError = error;
-        const status = error instanceof McpRequestError ? error.status : undefined;
-        if ([401, 402, 403, 429].includes(status ?? 0)) break;
+        failure = diagnose(error, "web_fetch");
+        if (stopsCollection(error)) break;
       }
       if (signal?.aborted) break;
       try {
-        const result = await callMcpTool({
-          ...opts, tool: "search_engine", args: { query: `site:indeed.com/viewjob ${q} ${terms ? "" : "remote"}`.trim(), time_range: "week" },
-        });
+        const result = await call("search_engine", {
+          query: `site:indeed.com/viewjob ${q} ${terms ? "" : "remote"}`.trim(), time_range: "week",
+        }, 18_000);
         for (const job of parseIndeedSearch(result)) jobs.set(job.url, job);
       } catch (error) {
-        lastError = error;
-        const status = error instanceof McpRequestError ? error.status : undefined;
-        if ([401, 402, 403, 429].includes(status ?? 0)) break;
+        failure = diagnose(error, "search_engine");
+        if (stopsCollection(error)) break;
       }
     }
     if (!jobs.size) {
-      const error = diagnose(lastError);
+      const error = failure ?? diagnose(undefined);
       if (strict) throw error;
       logger.warn(`[indeed] ${error.message}`);
     }
