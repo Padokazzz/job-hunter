@@ -158,17 +158,21 @@ async function collect(progress: CollectionProgress, resumeOnly: boolean) {
       await write;
     } catch (error) {
       if (id === "programathor" && error instanceof ProgramathorAccessError) {
-        const indexed = await collectProgramathorIndex(sourceSignal).catch(() => {
-          console.warn("[catálogo] Falha na busca indexada do Programathor pela Bright Data.");
-          return [];
+        const attempt = await collectProgramathorIndex(sourceSignal).then((indexed) => ({
+          indexed, diagnostic: indexed?.length === 0 ? "O índice não retornou links diretos de anúncios." : undefined,
+        })).catch((failure) => {
+          const diagnostic = failure instanceof CatalogSourceError ? failure.message : "Falha ao iniciar a busca indexada.";
+          console.warn("[catálogo] Programathor:", diagnostic);
+          return { indexed: null, diagnostic };
         });
+        const { indexed, diagnostic } = attempt;
         if (indexed?.length) {
           sourceProgress.set(id, { id, status: "INDEXED", jobsFound: 0, indexedLinks: indexed, error: error.message });
           return;
         }
-        if (indexed) {
+        if (diagnostic) {
           sourceProgress.set(id, { id, status: "ERROR", jobsFound: 0,
-            error: `${error.message} A busca indexada da Bright Data não forneceu links nesta coleta.` });
+            error: `${error.message} ${diagnostic}` });
           return;
         }
       }
