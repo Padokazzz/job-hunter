@@ -3,9 +3,9 @@ import { createHash } from "node:crypto";
 import { prisma } from "../shared/db.js";
 import { CatalogSourceError } from "../sources/types.js";
 import { fetchJobicyStatuses } from "../sources/jobicy.js";
-import { ProgramathorAccessError, searchProgramathorIndex, type ProgramathorIndexedLink } from "../sources/programathor.js";
 import { IndeedPendingError } from "../sources/indeed-scraper.js";
 import { configuredCatalogSources } from "./catalog-sources.js";
+import { catalogProfileSearchTerms } from "./match.js";
 import { normalize, type RawJob } from "../jobs/normalize.js";
 
 async function saveCatalog(jobs: RawJob[], lastSeenAt: Date) {
@@ -107,25 +107,7 @@ async function finishIndeedCollection(accountId: string, jobs: RawJob[], now: Da
   });
 }
 
-const programathorIndexQuotaId = 3;
-
-async function collectProgramathorIndex(signal: AbortSignal) {
-  const token = process.env.BRIGHTDATA_API_TOKEN?.trim().replace(/^Bearer\s+/i, "");
-  if (!token || /\s|:\/\//.test(token)) return null;
-  const now = new Date();
-  const idle = new Date(0);
-  await prisma.catalogCollection.createMany({
-    data: [{ id: programathorIndexQuotaId, status: "IDLE", leaseUntil: idle, retryAfter: idle }],
-    skipDuplicates: true,
-  });
-  const claim = await prisma.catalogCollection.updateMany({
-    where: { id: programathorIndexQuotaId, retryAfter: { lte: now } },
-    data: { retryAfter: new Date(now.getTime() + 86400_000) },
-  });
-  return claim.count ? searchProgramathorIndex(token, signal) : null;
-}
-
-type SourceProgress = { id: string; status: string; jobsFound: number; error?: string; indexedLinks?: ProgramathorIndexedLink[] };
+type SourceProgress = { id: string; status: string; jobsFound: number; error?: string };
 type CollectionProgress = { accountId?: string; sources: Map<string, SourceProgress> };
 let activeProgress: CollectionProgress | undefined;
 
@@ -134,7 +116,11 @@ async function collect(progress: CollectionProgress, resumeOnly: boolean) {
   const signal = AbortSignal.timeout(collectionLimitMs);
   const sourceSignal = AbortSignal.any([signal, AbortSignal.timeout(110_000)]);
   const lastSeenAt = new Date();
-  const sources = configuredCatalogSources().filter((source) => source.enabled &&
+  const profileTerms = accountId && !resumeOnly
+    ? await import("./resumes.js").then(({ activeProfile }) => activeProfile(accountId))
+      .then((profile) => catalogProfileSearchTerms(profile?.textContent ?? "")).catch(() => [])
+    : [];
+  const sources = configuredCatalogSources(profileTerms).filter((source) => source.enabled &&
     (!resumeOnly || source.id === "indeed") && (source.id !== "indeed" || accountId));
   for (const { id } of sources) sourceProgress.set(id, { id, status: "RUNNING", jobsFound: 0 });
 
@@ -157,25 +143,6 @@ async function collect(progress: CollectionProgress, resumeOnly: boolean) {
       writes = write.catch(() => {});
       await write;
     } catch (error) {
-      if (id === "programathor" && error instanceof ProgramathorAccessError) {
-        const attempt = await collectProgramathorIndex(sourceSignal).then((indexed) => ({
-          indexed, diagnostic: indexed?.length === 0 ? "O índice não retornou links diretos de anúncios." : undefined,
-        })).catch((failure) => {
-          const diagnostic = failure instanceof CatalogSourceError ? failure.message : "Falha ao iniciar a busca indexada.";
-          console.warn("[catálogo] Programathor:", diagnostic);
-          return { indexed: null, diagnostic };
-        });
-        const { indexed, diagnostic } = attempt;
-        if (indexed?.length) {
-          sourceProgress.set(id, { id, status: "INDEXED", jobsFound: 0, indexedLinks: indexed, error: error.message });
-          return;
-        }
-        if (diagnostic) {
-          sourceProgress.set(id, { id, status: "ERROR", jobsFound: 0,
-            error: `${error.message} ${diagnostic}` });
-          return;
-        }
-      }
       const message = error instanceof CatalogSourceError ? error.message : undefined;
       const status = error instanceof IndeedPendingError ? "PENDING" : "ERROR";
       sourceProgress.set(id, { id, status, jobsFound: 0, ...(message ? { error: message } : {}) });

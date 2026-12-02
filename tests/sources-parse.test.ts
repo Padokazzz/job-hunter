@@ -1,52 +1,10 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { parseCard as parseProgramathor } from "../src/sources/programathor.js";
 import { parseCard as parseGeekHunter, parseGeekHunterListing } from "../src/sources/geekhunter.js";
 import { parseIndeedCard } from "../src/sources/indeed.js";
 import { parseGupyJob } from "../src/sources/gupy.js";
 import { parseRemotiveJob } from "../src/sources/remotive.js";
 import { parseJobicyJob } from "../src/sources/jobicy.js";
-
-describe("Programathor parseCard (empresa)", () => {
-  const innerWithBriefcase = `
-    <div class='logo-list'><img alt="LOLDESIGN Soluções Digitais LTDA" src="x"/></div>
-    <h3 class='text-24 line-height-30'>Desenvolvedor Back-End Senior (AI Engineer)</h3>
-    <div class='cell-list-content-icon'>
-      <span><i class='fa fa-briefcase'></i>LOLDESIGN Soluções Digitais LTDA</span>
-      <span><i class='fas fa-map-marker-alt'></i>Remoto</span>
-      <span><i class='fa fa-building'></i>Pequena/média empresa</span>
-      <span><i class='far fa-chart-bar'></i>Sênior</span>
-      <span><i class='far fa-file-alt'></i>PJ</span>
-    </div>
-    <div><span class='tag-list background-gray'>API</span><span class='tag-list background-gray'>Flask</span></div>`;
-
-  test("extrai empresa do span fa-briefcase", () => {
-    const j = parseProgramathor("/jobs/33685-x", innerWithBriefcase);
-    assert.ok(j);
-    assert.equal(j!.company, "LOLDESIGN Soluções Digitais LTDA");
-    assert.equal(j!.location, "Remoto");
-    assert.ok(j!.description.includes("Sênior"));
-    assert.ok(j!.description.includes("PJ"));
-    assert.equal(j!.title, "Desenvolvedor Back-End Senior (AI Engineer)");
-  });
-
-  test("fallback para alt do img quando nao ha briefcase", () => {
-    const inner = `<img alt="Empresa X LTDA"/><h3 class='x'>Dev</h3>
-      <span><i class='fas fa-map-marker-alt'></i>São Paulo</span>
-      <span><i class='far fa-chart-bar'></i>Pleno</span>
-      <span><i class='far fa-file-alt'></i>CLT</span>`;
-    const j = parseProgramathor("/jobs/1-y", inner);
-    assert.ok(j);
-    assert.equal(j!.company, "Empresa X LTDA");
-  });
-
-  test("Desconhecida quando nao ha nome da empresa", () => {
-    const inner = `<h3 class='x'>Dev</h3><span><i class='fas fa-map-marker-alt'></i>Remoto</span>`;
-    const j = parseProgramathor("/jobs/2-z", inner);
-    assert.ok(j);
-    assert.equal(j!.company, "Desconhecida");
-  });
-});
 
 describe("GeekHunter parseCard (browser)", () => {
   const card = {

@@ -65,12 +65,13 @@ test("falha de uma fonte NAO derruba as outras (isolamento)", async () => {
 test("todas as fontes estao no registro", async () => {
   const { getEnabledSources } = await import("../src/sources/index.js");
   const enabled = getEnabledSources().map((s) => s.id);
-  for (const id of ["remoteok", "programathor", "geekhunter", "gupy", "indeed", "remotive", "jobicy"]) {
+  assert.ok(!enabled.includes("programathor"));
+  for (const id of ["remoteok", "geekhunter", "gupy", "indeed", "remotive", "jobicy"]) {
     assert.ok(enabled.includes(id), `fonte ${id} deveria estar no registro`);
   }
 });
 
-test("catálogo usa as seis fontes públicas e exige chave e ativação para o Indeed", async (t) => {
+test("catálogo usa as cinco fontes públicas e exige chave e ativação para o Indeed", async (t) => {
   const { configuredCatalogSources } = await import("../src/multiuser/catalog-sources.js");
   const previous = process.env.BRIGHTDATA_API_TOKEN;
   const previousEnabled = process.env.BRIGHTDATA_INDEED_SCRAPER_ENABLED;
@@ -82,11 +83,11 @@ test("catálogo usa as seis fontes públicas e exige chave e ativação para o I
   });
   delete process.env.BRIGHTDATA_API_TOKEN;
   assert.deepEqual(configuredCatalogSources().filter((source) => source.enabled).map((source) => source.id).sort(),
-    ["geekhunter", "gupy", "jobicy", "programathor", "remoteok", "remotive"]);
+    ["geekhunter", "gupy", "jobicy", "remoteok", "remotive"]);
   assert.match(configuredCatalogSources().find((source) => source.id === "indeed")?.note ?? "", /BRIGHTDATA_API_TOKEN/);
   process.env.BRIGHTDATA_API_TOKEN = "fake-test-token";
   delete process.env.BRIGHTDATA_INDEED_SCRAPER_ENABLED;
-  assert.equal(configuredCatalogSources().filter((source) => source.enabled).length, 6);
+  assert.equal(configuredCatalogSources().filter((source) => source.enabled).length, 5);
   process.env.BRIGHTDATA_INDEED_SCRAPER_ENABLED = "1";
-  assert.equal(configuredCatalogSources().filter((source) => source.enabled).length, 7);
+  assert.equal(configuredCatalogSources().filter((source) => source.enabled).length, 6);
 });
