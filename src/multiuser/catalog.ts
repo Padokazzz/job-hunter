@@ -1,7 +1,7 @@
 import "../shared/env.js";
 import { createHash } from "node:crypto";
 import { prisma } from "../shared/db.js";
-import { IndeedCollectionError } from "../sources/indeed.js";
+import { CatalogSourceError } from "../sources/types.js";
 import { fetchJobicyStatuses } from "../sources/jobicy.js";
 import { configuredCatalogSources } from "./catalog-sources.js";
 import { normalize, type RawJob } from "../jobs/normalize.js";
@@ -84,7 +84,7 @@ async function collect() {
       successful++;
       results.push({ id: source.id, status: "OK", jobsFound: count });
     } catch (error) {
-      const message = error instanceof IndeedCollectionError ? error.message : undefined;
+      const message = error instanceof CatalogSourceError ? error.message : undefined;
       results.push({ id: source.id, status: "ERROR", jobsFound: 0, ...(message ? { error: message } : {}) });
       console.error(`[catálogo] ${source.name}: falha na coleta.`, message ?? (error instanceof Error ? error.name : ""));
     }

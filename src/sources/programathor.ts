@@ -1,5 +1,6 @@
 import type { RawJob } from "../jobs/normalize.js";
-import { sourceTimeout, type CollectionOptions, type SourceAdapter } from "./types.js";
+import { CatalogSourceError, sourceTimeout, type CollectionOptions, type SourceAdapter } from "./types.js";
+import { setTimeout as delay } from "node:timers/promises";
 import { logger } from "../shared/logger.js";
 
 // Coletor dedicado do Programathor (portal BR de vagas de tecnologia).
@@ -18,7 +19,10 @@ function decodeEntities(s: string | undefined): string {
     .replace(/&aacute;/g, "á").replace(/&eacute;/g, "é").replace(/&iacute;/g, "í")
     .replace(/&oacute;/g, "ó").replace(/&uacute;/g, "ú").replace(/&ccedil;/g, "ç")
     .replace(/&atilde;/g, "ã").replace(/&otilde;/g, "õ").replace(/&ntilde;/g, "ñ")
-    .replace(/&#(\d+);/g, (_m, n) => String.fromCodePoint(Number(n)))
+    .replace(/&#(\d+);/g, (_m, n) => {
+      const point = Number(n);
+      return point > 0 && point <= 0x10ffff && !(point >= 0xd800 && point <= 0xdfff) ? String.fromCodePoint(point) : "";
+    })
     .replace(/&[a-z]+;/gi, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -75,6 +79,34 @@ export function parseCard(path: string, inner: string): RawJob | null {
   };
 }
 
+const LISTING = /<a\b[^>]*\bhref\s*=\s*(["'])(\/jobs\/\d+-[^"']+)\1[^>]*>([\s\S]*?)<\/a>/gi;
+
+async function fetchPage(url: string, signal?: AbortSignal) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const response = await fetch(url, {
+        signal: sourceTimeout(signal),
+        headers: { "User-Agent": "Mozilla/5.0 (compatible; JobHunterBot/1.0)" },
+      });
+      if (response.ok) return await response.text();
+      void response.body?.cancel().catch(() => {});
+      const message = response.status === 403 ? "O Programathor recusou o acesso do servidor (HTTP 403)."
+        : response.status === 429 ? "O Programathor limitou as consultas (HTTP 429)."
+          : `O Programathor retornou HTTP ${response.status}.`;
+      if (response.status < 500 || attempt === 1) throw new CatalogSourceError(message);
+    } catch (error) {
+      if (error instanceof CatalogSourceError) throw error;
+      if (signal?.aborted || attempt === 1) {
+        const timeout = signal?.aborted || (error instanceof Error && ["AbortError", "TimeoutError"].includes(error.name));
+        throw new CatalogSourceError(timeout ? "Tempo limite ao consultar o Programathor." : "Falha de conexão com o Programathor.");
+      }
+    }
+    if (signal?.aborted) throw new CatalogSourceError("Tempo limite ao consultar o Programathor.");
+    await delay(400);
+  }
+  throw new CatalogSourceError("Falha de conexão com o Programathor.");
+}
+
 export class ProgramathorSource implements SourceAdapter {
   readonly id = "programathor";
   readonly name = "Programathor";
@@ -82,40 +114,26 @@ export class ProgramathorSource implements SourceAdapter {
   note = "Coletor HTML dedicado do Programathor (BR) com paginacao.";
 
   async collect({ strict, signal }: CollectionOptions = {}): Promise<RawJob[]> {
-    const jobs: RawJob[] = [];
-    const seen = new Set<string>();
-    const maxPages = 5;
-
-    for (let page = 1; page <= maxPages; page++) {
-      const url = `${BASE}/jobs${page > 1 ? `?page=${page}` : ""}`;
-      logger.info(`[programathor] buscando ${url}`);
-      const res = await fetch(url, {
-        signal: sourceTimeout(signal),
-        headers: { "User-Agent": "Mozilla/5.0 (compatible; JobHunterBot/1.0)" },
-      });
-      if (!res.ok) {
-        if (strict && page === 1) throw new Error(`Programathor HTTP ${res.status}`);
-        logger.warn(`[programathor] HTTP ${res.status} na pagina ${page}`);
+    const jobs = new Map<string, RawJob>();
+    for (let page = 1; page <= 5; page++) {
+      try {
+        const html = await fetchPage(`${BASE}/jobs${page > 1 ? `/page/${page}` : ""}`, signal);
+        const before = jobs.size;
+        for (const [, , path, card] of html.matchAll(LISTING)) {
+          const job = parseCard(path ?? "", card ?? "");
+          if (job) jobs.set(job.externalId, job);
+        }
+        if (jobs.size === before) {
+          if (!jobs.size) throw new CatalogSourceError("Nenhum cartão de vaga reconhecido no Programathor.");
+          break;
+        }
+      } catch (error) {
+        if (!jobs.size && strict) throw error;
+        logger.warn(`[programathor] Página ${page}: ${error instanceof CatalogSourceError ? error.message : "falha ao ler a listagem."}`);
         break;
       }
-      const html = await res.text();
-      const cardRe = /<a href="(\/jobs\/\d+-[^"]+)">([\s\S]*?)<\/a>/gi;
-      let matches = 0;
-      let newOnes = 0;
-      let m: RegExpExecArray | null;
-      while ((m = cardRe.exec(html)) !== null) {
-        matches++;
-        const job = parseCard(m[1] ?? "", m[2] ?? "");
-        if (!job) continue;
-        if (seen.has(job.externalId)) continue;
-        seen.add(job.externalId);
-        jobs.push(job);
-        newOnes++;
-      }
-      if (matches === 0 || newOnes === 0) break;
     }
-
-    logger.info(`[programathor] ${jobs.length} vagas extraidas`);
-    return jobs;
+    logger.info(`[programathor] ${jobs.size} vagas extraidas`);
+    return [...jobs.values()];
   }
 }
