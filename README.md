@@ -77,7 +77,6 @@ O projeto possui adaptadores para:
 | RemoteOK | API pública |
 | Remotive | API pública |
 | Jobicy | API pública |
-| Programathor | Extração de páginas |
 | GeekHunter | Automação de navegador |
 | Gupy | Integração via MCP/API |
 | Indeed | Integração via Bright Data, quando configurada |
@@ -145,7 +144,7 @@ O projeto não tem como objetivo contornar CAPTCHA, autenticação multifator ou
 
 A tela **Criar conta** pede e-mail, senha de pelo menos oito caracteres e confirmação da senha. A entrada pelo Google fica disponível quando o OAuth estiver configurado. Cada pessoa pode enviar um PDF com texto selecionável de até 5 MB, ativar versões do seu histórico, exportar ou excluir arquivos. O painel conserva o currículo ativo e até dez versões anteriores. A exportação baixa o PDF original. O painel extrai texto das primeiras 20 páginas e ordena até 50 recomendações por coincidência de termos com títulos e descrições. A pontuação é uma estimativa textual e depende dos idiomas e das vagas disponíveis nas fontes.
 
-O catálogo atualiza a cada seis horas no Docker. No painel, **Coletar vagas agora** solicita uma atualização manual. Salvar um currículo recalcula as recomendações com o catálogo disponível e solicita uma coleta em segundo plano. O catálogo compartilhado executa uma coleta por vez, com intervalo mínimo de cinco minutos entre inícios. Quando a coleta termina, o painel atualiza as recomendações. O catálogo inclui Jobicy, Remote OK, Programathor, GeekHunter, Gupy e Remotive. A Gupy busca em várias áreas por padrão, com termos públicos que podem ser substituídos por `CATALOG_GUPY_TERMS`. O Indeed entra na coleta quando `BRIGHTDATA_API_TOKEN` está configurado. As vagas da Remotive também ficam disponíveis sem cadastro em `/vagas/remotive`, com crédito e link à fonte original. Os currículos e os dados da conta ficam no PostgreSQL e o ranking roda localmente.
+O catálogo atualiza a cada seis horas no Docker. No painel, **Coletar vagas agora** solicita uma atualização manual. Salvar um currículo recalcula as recomendações com o catálogo disponível e solicita uma coleta em segundo plano. O catálogo compartilhado executa uma coleta por vez, com intervalo mínimo de cinco minutos entre inícios. Quando a coleta termina, o painel atualiza as recomendações. O catálogo inclui Jobicy, Remote OK, GeekHunter, Gupy e Remotive. A Gupy busca em várias áreas por padrão, com termos públicos que podem ser substituídos por `CATALOG_GUPY_TERMS`. O Indeed entra na coleta quando `BRIGHTDATA_API_TOKEN` está configurado. As vagas da Remotive também ficam disponíveis sem cadastro em `/vagas/remotive`, com crédito e link à fonte original. Os currículos e os dados da conta ficam no PostgreSQL e o ranking roda localmente.
 
 Vagas com prazo vencido ou encerramento confirmado ficam fora das recomendações. Para a Gupy, a data sem horário vale até o fim do dia no horário de Brasília. O catálogo verifica em lote o status do Jobicy durante a coleta, com intervalo mínimo de uma hora por vaga. Quando a fonte não informa prazo nem confirma encerramento, a recomendação depende da atualização das informações da fonte. Use **Já me candidatei** depois de se candidatar. A vaga permanece no histórico privado **Candidaturas** mesmo após o encerramento, com suas etapas e próximos passos.
 

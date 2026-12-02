@@ -1,21 +1,20 @@
 import type { FastifyInstance } from "fastify";
 import type { CatalogApplication, CatalogJob, Prisma } from "@prisma/client";
 import { prisma } from "../shared/db.js";
-import type { ProgramathorIndexedLink } from "../sources/programathor.js";
 import { normalize } from "../jobs/normalize.js";
 import { detectPostingLanguage } from "../jobs/posting-language.js";
 import { analyzeTechnologyGaps } from "../jobs/technology-gaps.js";
 import { generateApplicationForResume } from "../applications/generate.js";
 import { catalogRecentSince } from "./catalog.js";
 import { configuredCatalogSources } from "./catalog-sources.js";
-import { catalogScorer } from "./match.js";
+import { catalogScorer, highMatchScore } from "./match.js";
 import { activeProfile } from "./resumes.js";
 import { encryptResumes, seal, unseal } from "./resume-encryption.js";
 
 const stages = ["APPLICATION_READY", "APPLIED", "INTERVIEW", "OFFER", "REJECTED", "CLOSED"];
 const validId = (id: string) => /^[\w-]{1,64}$/.test(id);
 const activeWindow = (now: Date): Prisma.CatalogJobWhereInput => ({
-  lastSeenAt: { gte: catalogRecentSince(now) }, closedAt: null,
+  lastSeenAt: { gte: catalogRecentSince(now) }, closedAt: null, source: { not: "programathor" },
   OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
 });
 const expired = (job: { expiresAt: Date | null; closedAt: Date | null }) =>
@@ -23,7 +22,7 @@ const expired = (job: { expiresAt: Date | null; closedAt: Date | null }) =>
 
 function visibleApplications(): Prisma.CatalogApplicationWhereInput {
   return { OR: [{ appliedAt: { not: null } }, {
-    prepared: true, job: { closedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
+    prepared: true, job: { source: { not: "programathor" }, closedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
   }] };
 }
 
@@ -59,7 +58,7 @@ function normalized(job: CatalogJob) {
 }
 
 function classify(score: number) {
-  return score >= 85 ? "PRIORITARY" : score >= 70 ? "GOOD" : score >= 55 ? "SECONDARY" : score >= 40 ? "LOW" : "DISCARD";
+  return score >= 85 ? "PRIORITARY" : score >= highMatchScore ? "GOOD" : score >= 55 ? "SECONDARY" : score >= 40 ? "LOW" : "DISCARD";
 }
 
 function toJob(job: CatalogJob, match: ReturnType<ReturnType<typeof catalogScorer>>, state?: CatalogApplication) {
@@ -184,8 +183,8 @@ export function dashboardRoutes(app: FastifyInstance) {
 
   app.get("/jobs/recent", async (req) => {
     const { jobs } = await catalogView(req.accountId);
-    return filterJobs(jobs, queryFor(req)).filter((job) => job.score > 0)
-      .sort((a, b) => b.score - a.score || +b.firstSeenAt - +a.firstSeenAt).slice(0, 10);
+    return filterJobs(jobs, queryFor(req)).filter((job) => !job.unavailable && !job.submittedAt && job.score >= highMatchScore)
+      .sort((a, b) => b.score - a.score || +(b.publishedAt ?? b.firstSeenAt) - +(a.publishedAt ?? a.firstSeenAt)).slice(0, 10);
   });
 
   app.get("/jobs", async (req) => {
@@ -222,10 +221,10 @@ export function dashboardRoutes(app: FastifyInstance) {
     const details = readPrivate(state);
     return {
       ...toJob(job, match, state), description: job.description, notes: details.notes,
-      matchReasons: match.terms.map((term) => `Termo em comum: ${term}`),
+      matchReasons: match.reasons,
       concerns: job.expiresAt && +job.expiresAt <= Date.now() ? ["Prazo de inscrição expirado"]
         : job.closedAt ? ["Vaga encerrada pela fonte"] : [],
-      breakdown: resume ? [{ category: "Afinidade textual", points: match.score, maxPoints: 100 }] : [],
+      breakdown: resume ? match.breakdown : [],
       applications: state && (state.prepared || state.appliedAt) ? [{
         id: job.id, status: state.status, appliedAt: state.appliedAt, coverLetter: details.coverLetter,
         resumeVersion: details.resumeVersion, notes: details.draftNotes, applicationUrl: details.applicationUrl,
@@ -386,27 +385,14 @@ export function dashboardRoutes(app: FastifyInstance) {
   });
 
   app.get("/sources", async () => {
-    const [runs, indexedRun] = await Promise.all([
-      prisma.catalogRun.findMany({ take: 20, orderBy: { finishedAt: "desc" } }),
-      prisma.catalogRun.findFirst({
-        where: {
-          finishedAt: { gte: catalogRecentSince(new Date()) },
-          sources: { array_contains: [{ id: "programathor", status: "INDEXED" }] },
-        },
-        orderBy: { finishedAt: "desc" },
-      }),
-    ]);
+    const runs = await prisma.catalogRun.findMany({ take: 20, orderBy: { finishedAt: "desc" } });
     return configuredCatalogSources().map(({ id, name, enabled, note }) => {
       const source = { id, name, enabled, note };
       const run = runs.find((item) => sourceResults(item.sources).some(({ id, status }) => id === source.id && status !== "PENDING"));
       const results = run ? sourceResults(run.sources).filter(({ id }) => id === source.id) : [];
       const failed = results.filter(({ status }) => status === "ERROR").length;
-      const indexedLinks = id === "programathor" && indexedRun && !results.some((result) => result.status === "OK")
-        ? sourceResults(indexedRun.sources).find((item) => item.id === id)?.indexedLinks : undefined;
-      const status = !enabled ? "INACTIVE" : !results.length ? "IDLE"
-        : indexedLinks?.length ? "INDEXED"
-          : !failed ? "OK" : failed < results.length ? "PARTIAL" : "ERROR";
-      return { ...source, status, indexedLinks, indexedAt: indexedLinks ? indexedRun?.finishedAt : undefined,
+      const status = !enabled ? "INACTIVE" : !results.length ? "IDLE" : !failed ? "OK" : failed < results.length ? "PARTIAL" : "ERROR";
+      return { ...source, status,
         lastRunAt: run?.finishedAt, lastRun: { status,
         jobsFound: results.reduce((sum, r) => sum + r.jobsFound, 0), error: results.find((result) => result.error)?.error ?? (failed ? "Uma ou mais consultas falharam." : null) } };
     });
@@ -428,7 +414,7 @@ export function dashboardRoutes(app: FastifyInstance) {
 }
 
 function sourceResults(value: Prisma.JsonValue) {
-  return (Array.isArray(value) ? value : []) as { id: string; status: string; jobsFound: number; error?: string; indexedLinks?: ProgramathorIndexedLink[] }[];
+  return (Array.isArray(value) ? value : []) as { id: string; status: string; jobsFound: number; error?: string }[];
 }
 
 async function dailyReports() {

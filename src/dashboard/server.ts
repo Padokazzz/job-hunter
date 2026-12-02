@@ -104,7 +104,7 @@ function allowedPostingLanguages(query: unknown): string[] {
 
 app.get("/api/stats", async (req) => {
   const languages = allowedPostingLanguages(req.query);
-  const where = { postingLanguage: { in: languages }, unavailable: false };
+  const where = { postingLanguage: { in: languages }, unavailable: false, sourceId: { not: "programathor" } };
   const cacheKey = "stats:" + languages.join(",");
   return cached(cacheKey, 120_000, async () => {
     const [total, byClassificationAgg, bySourceAgg, byStatusAgg, favorited, applied, topCompanies] =
@@ -159,6 +159,7 @@ app.get("/api/technology-gaps", async (req, reply) => {
     const jobs = await prisma.job.findMany({
       where: {
         unavailable: false,
+        sourceId: { not: "programathor" },
         score: { gte: minScore },
         postingLanguage: { in: languages },
         ...(days ? { firstSeenAt: { gte: new Date(Date.now() - days * 86_400_000) } } : {}),
@@ -177,6 +178,7 @@ app.get("/api/jobs", async (req, reply) => {
   const q = (req.query as Record<string, string>) ?? {};
   const unavailable = q.availability === "unavailable";
   const conditions: Prisma.JobWhereInput[] = [{ unavailable }];
+  if (q.application !== "submitted") conditions.push({ sourceId: { not: "programathor" } });
 
   if (q.scoreMin && Number.isInteger(Number(q.scoreMin))) conditions.push({ score: { gte: Number(q.scoreMin) } });
 
@@ -255,6 +257,7 @@ app.get("/api/jobs/recent", async (req) => {
       where: {
         NOT: { applications: submittedApplications },
         unavailable: false,
+        sourceId: { not: "programathor" },
         postingLanguage: { in: languages },
         score: { gte: 40 },
         classification: { in: ["PRIORITARY", "GOOD", "SECONDARY"] },
@@ -459,7 +462,7 @@ app.post("/api/jobs/:id/action", async (req, reply) => {
 });
 
 app.get("/api/sources", async () => {
-  const sources = await prisma.source.findMany({ orderBy: { id: "asc" } });
+  const sources = await prisma.source.findMany({ where: { id: { not: "programathor" } }, orderBy: { id: "asc" } });
   const runs = await prisma.collectionRun.findMany({
     orderBy: { startedAt: "desc" },
     take: 50,
