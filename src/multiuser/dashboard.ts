@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import type { CatalogApplication, CatalogJob, Prisma } from "@prisma/client";
 import { prisma } from "../shared/db.js";
+import type { ProgramathorIndexedLink } from "../sources/programathor.js";
 import { normalize } from "../jobs/normalize.js";
 import { detectPostingLanguage } from "../jobs/posting-language.js";
 import { analyzeTechnologyGaps } from "../jobs/technology-gaps.js";
@@ -385,14 +386,28 @@ export function dashboardRoutes(app: FastifyInstance) {
   });
 
   app.get("/sources", async () => {
-    const runs = await prisma.catalogRun.findMany({ take: 20, orderBy: { finishedAt: "desc" } });
+    const [runs, indexedRun] = await Promise.all([
+      prisma.catalogRun.findMany({ take: 20, orderBy: { finishedAt: "desc" } }),
+      prisma.catalogRun.findFirst({
+        where: {
+          finishedAt: { gte: catalogRecentSince(new Date()) },
+          sources: { array_contains: [{ id: "programathor", status: "INDEXED" }] },
+        },
+        orderBy: { finishedAt: "desc" },
+      }),
+    ]);
     return configuredCatalogSources().map(({ id, name, enabled, note }) => {
       const source = { id, name, enabled, note };
       const run = runs.find((item) => sourceResults(item.sources).some(({ id, status }) => id === source.id && status !== "PENDING"));
       const results = run ? sourceResults(run.sources).filter(({ id }) => id === source.id) : [];
       const failed = results.filter(({ status }) => status === "ERROR").length;
-      const status = !enabled ? "INACTIVE" : !results.length ? "IDLE" : !failed ? "OK" : failed < results.length ? "PARTIAL" : "ERROR";
-      return { ...source, status, lastRunAt: run?.finishedAt, lastRun: { status,
+      const indexedLinks = id === "programathor" && indexedRun && !results.some((result) => result.status === "OK")
+        ? sourceResults(indexedRun.sources).find((item) => item.id === id)?.indexedLinks : undefined;
+      const status = !enabled ? "INACTIVE" : !results.length ? "IDLE"
+        : indexedLinks?.length ? "INDEXED"
+          : !failed ? "OK" : failed < results.length ? "PARTIAL" : "ERROR";
+      return { ...source, status, indexedLinks, indexedAt: indexedLinks ? indexedRun?.finishedAt : undefined,
+        lastRunAt: run?.finishedAt, lastRun: { status,
         jobsFound: results.reduce((sum, r) => sum + r.jobsFound, 0), error: results.find((result) => result.error)?.error ?? (failed ? "Uma ou mais consultas falharam." : null) } };
     });
   });
@@ -413,7 +428,7 @@ export function dashboardRoutes(app: FastifyInstance) {
 }
 
 function sourceResults(value: Prisma.JsonValue) {
-  return (Array.isArray(value) ? value : []) as { id: string; status: string; jobsFound: number; error?: string }[];
+  return (Array.isArray(value) ? value : []) as { id: string; status: string; jobsFound: number; error?: string; indexedLinks?: ProgramathorIndexedLink[] }[];
 }
 
 async function dailyReports() {

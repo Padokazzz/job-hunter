@@ -1,6 +1,7 @@
 import type { RawJob } from "../jobs/normalize.js";
 import { CatalogSourceError, sourceTimeout, type CollectionOptions, type SourceAdapter } from "./types.js";
 import { setTimeout as delay } from "node:timers/promises";
+import { callMcpTool } from "../mcp/http-client.js";
 import { logger } from "../shared/logger.js";
 
 // Coletor dedicado do Programathor (portal BR de vagas de tecnologia).
@@ -8,6 +9,42 @@ import { logger } from "../shared/logger.js";
 // que envolve o card com titulo (<h3>), empresa (alt da img), local/
 // senioridade/contrato (spans) e tags de tecnologia. Segue a paginacao.
 const BASE = "https://programathor.com.br";
+
+export class ProgramathorAccessError extends CatalogSourceError {}
+
+export type ProgramathorIndexedLink = {
+  title: string;
+  url: string;
+};
+
+export function parseProgramathorIndex(result: unknown): ProgramathorIndexedLink[] {
+  const organic = (result as { organic?: unknown } | null)?.organic;
+  if (!Array.isArray(organic)) throw new CatalogSourceError("A Bright Data retornou uma busca indexada em formato inesperado.");
+  const links = new Map<string, ProgramathorIndexedLink>();
+  for (const row of organic) {
+    if (typeof row?.link !== "string" || typeof row?.title !== "string" || !URL.canParse(row.link)) continue;
+    const url = new URL(row.link);
+    if (url.origin !== BASE || url.username || url.password || !/^\/jobs\/\d+-[a-z0-9-]+\/?$/i.test(url.pathname)) continue;
+    const title = row.title.trim().slice(0, 300);
+    if (!title) continue;
+    url.search = "";
+    url.hash = "";
+    url.pathname = url.pathname.replace(/\/$/, "");
+    links.set(url.pathname, { title, url: url.href });
+    if (links.size >= 10) break;
+  }
+  return [...links.values()];
+}
+
+export async function searchProgramathorIndex(token: string, signal: AbortSignal) {
+  const result = await callMcpTool({
+    url: "https://mcp.brightdata.com/mcp", token,
+    signal: sourceTimeout(signal, 65_000), timeoutMs: 58_000,
+    tool: "search_engine",
+    args: { query: "site:programathor.com.br/jobs/ vagas", engine: "google", country: "BR", time_range: "month" },
+  });
+  return parseProgramathorIndex(result);
+}
 
 function decodeEntities(s: string | undefined): string {
   if (!s) return "";
@@ -99,10 +136,11 @@ async function fetchPage(url: string, signal?: AbortSignal) {
         logger.warn(`[programathor] HTTP 403 em ${pathname}` +
           (cloudflare ? " via Cloudflare" : "") + (challenge ? " (desafio confirmado)" : "") +
           (edge ? ` | CF-Ray: ${edge}` : ""));
-        if (challenge) throw new CatalogSourceError("A Cloudflare do Programathor exigiu verificação para acessar as vagas (HTTP 403).");
+        throw new ProgramathorAccessError(challenge
+          ? "A Cloudflare do Programathor exigiu verificação para acessar as vagas (HTTP 403)."
+          : "O Programathor recusou o acesso do servidor (HTTP 403).");
       }
-      const message = response.status === 403 ? "O Programathor recusou o acesso do servidor (HTTP 403)."
-        : response.status === 429 ? "O Programathor limitou as consultas (HTTP 429)."
+      const message = response.status === 429 ? "O Programathor limitou as consultas (HTTP 429)."
           : `O Programathor retornou HTTP ${response.status}.`;
       if (response.status < 500 || attempt === 1) throw new CatalogSourceError(message);
     } catch (error) {

@@ -60,7 +60,7 @@ const classificationLabels = { PRIORITARY: "Prioritária", GOOD: "Boa", SECONDAR
 const workLabels = { REMOTE: "Remoto", HYBRID: "Híbrido", ONSITE: "Presencial", UNKNOWN: "Não informado" };
 const seniorityLabels = { JUNIOR: "Júnior", JUNIOR_PLENO: "Júnior / Pleno", PLENO: "Pleno", SENIOR: "Sênior", UNKNOWN: "Não informada" };
 function classTag(c) { return `<span class="tag ${esc(c || "")}">${esc(classificationLabels[c] || c || "—")}</span>`; }
-function statusLabel(s) { return stageLabels[s] || ({ NEW: "Nova", REVIEWING: "Em análise", APPROVED: "Aprovada" })[s] || s || "—"; }
+function statusLabel(s) { return stageLabels[s] || ({ NEW: "Nova", REVIEWING: "Em análise", APPROVED: "Aprovada", INDEXED: "Links indexados" })[s] || s || "—"; }
 function statusTag(s) { return `<span class="status-badge status-${esc(s || "")}">${esc(statusLabel(s))}</span>`; }
 function scoreClass(s) { return s >= 70 ? "score-hi" : s >= 45 ? "score-mid" : "score-lo"; }
 function techList(j) {
@@ -862,6 +862,13 @@ function renderSources() {
     const state = progress?.status || source.status;
     const processing = state === "RUNNING" || state === "PENDING";
     const message = progress ? progress.error : source.lastRun?.error;
+    const links = progress?.indexedLinks || source.indexedLinks || [];
+    const indexed = links.length ? `
+      <details>
+        <summary>${links.length} links com validade não confirmada</summary>
+        <ul>${links.map((link) => `<li><a href="${safeLink(link.url)}" target="_blank" rel="noopener noreferrer">${esc(link.title)}</a></li>`).join("")}</ul>
+        ${source.indexedAt && !progress?.indexedLinks ? `<small>Encontrados em ${fmtDate(source.indexedAt)}</small>` : ""}
+      </details>` : "";
     return `
       <tr>
         <td>${esc(source.name || "")}</td>
@@ -870,7 +877,7 @@ function renderSources() {
         <td>${fmtDate(source.lastRunAt)}</td>
         <td>${esc(source.note || "")}</td>
         <td>${processing ? (source.id === "indeed" ? "Aguardando resultado da Bright Data." : "Coleta em andamento.")
-          : message ? `<span class="err-text">${esc(message)}</span>` : "—"}</td>
+          : message ? `<span class="err-text">${esc(message)}</span>` : links.length ? "" : "—"}${indexed}</td>
       </tr>`;
   }).join("");
 }
