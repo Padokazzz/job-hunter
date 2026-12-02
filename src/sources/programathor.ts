@@ -1,7 +1,7 @@
 import type { RawJob } from "../jobs/normalize.js";
 import { CatalogSourceError, sourceTimeout, type CollectionOptions, type SourceAdapter } from "./types.js";
 import { setTimeout as delay } from "node:timers/promises";
-import { callMcpTool } from "../mcp/http-client.js";
+import { callMcpTool, McpRequestError, McpTimeoutError } from "../mcp/http-client.js";
 import { logger } from "../shared/logger.js";
 
 // Coletor dedicado do Programathor (portal BR de vagas de tecnologia).
@@ -37,13 +37,25 @@ export function parseProgramathorIndex(result: unknown): ProgramathorIndexedLink
 }
 
 export async function searchProgramathorIndex(token: string, signal: AbortSignal) {
-  const result = await callMcpTool({
-    url: "https://mcp.brightdata.com/mcp", token,
-    signal: sourceTimeout(signal, 65_000), timeoutMs: 58_000,
-    tool: "search_engine",
-    args: { query: "site:programathor.com.br/jobs/ vagas", engine: "google", country: "BR", time_range: "month" },
-  });
-  return parseProgramathorIndex(result);
+  try {
+    const result = await callMcpTool({
+      url: "https://mcp.brightdata.com/mcp", token,
+      signal: sourceTimeout(signal, 65_000), timeoutMs: 58_000,
+      tool: "search_engine",
+      args: { query: "site:programathor.com.br/jobs/ -inurl:page", engine: "google" },
+    });
+    return parseProgramathorIndex(result);
+  } catch (error) {
+    if (error instanceof CatalogSourceError) throw error;
+    if (error instanceof McpTimeoutError) {
+      const stage = error.method === "tools/call" ? "ao consultar o índice" : "ao abrir a sessão MCP";
+      throw new CatalogSourceError(`A Bright Data excedeu o tempo limite ${stage}.`);
+    }
+    if (error instanceof McpRequestError && error.status) {
+      throw new CatalogSourceError(`A Bright Data retornou HTTP ${error.status} na busca indexada.`);
+    }
+    throw new CatalogSourceError("Falha ao consultar o índice da Bright Data.");
+  }
 }
 
 function decodeEntities(s: string | undefined): string {
