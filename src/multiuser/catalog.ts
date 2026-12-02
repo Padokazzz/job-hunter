@@ -65,6 +65,21 @@ async function syncJobicyStatus(signal: AbortSignal, now: Date) {
 
 const cooldownMs = 5 * 60_000;
 const collectionLimitMs = 3 * 60_000;
+const indeedQuotaId = 2;
+
+async function reserveIndeedCollection(now: Date) {
+  const idle = new Date(0);
+  const nextDay = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
+  await prisma.catalogCollection.createMany({
+    data: [{ id: indeedQuotaId, status: "IDLE", leaseUntil: idle, retryAfter: idle }],
+    skipDuplicates: true,
+  });
+  const reservation = await prisma.catalogCollection.updateMany({
+    where: { id: indeedQuotaId, retryAfter: { lte: now } },
+    data: { retryAfter: nextDay },
+  });
+  return reservation.count === 1;
+}
 
 async function collect() {
   const signal = AbortSignal.timeout(collectionLimitMs);
@@ -74,11 +89,17 @@ async function collect() {
   let successful = 0;
   // Fontes independentes usam I/O em paralelo, mas as gravações usam o pool em série.
   const sourceSignal = AbortSignal.any([signal, AbortSignal.timeout(110_000)]);
-  const fetched = await Promise.allSettled(sources.map((source) => source.collect(sourceSignal)));
+  const fetched = await Promise.allSettled(sources.map(async (source) => {
+    if (source.id === "indeed" && !await reserveIndeedCollection(lastSeenAt)) return null;
+    return source.collect(sourceSignal);
+  }));
+  let attempted = 0;
   for (const [index, source] of sources.entries()) {
     const result = fetched[index];
+    if (result?.status === "fulfilled" && result.value === null) continue;
+    attempted++;
     try {
-      if (result?.status !== "fulfilled") throw result?.reason;
+      if (result?.status !== "fulfilled" || result.value === null) throw result?.status === "rejected" ? result.reason : undefined;
       const count = await saveCatalog(result.value, lastSeenAt);
       console.log(`[catálogo] ${source.name}: ${count} vagas atualizadas.`);
       successful++;
@@ -99,7 +120,7 @@ async function collect() {
   await prisma.catalogRun.create({ data: { sources: results } });
   await prisma.catalogRun.deleteMany({ where: { finishedAt: { lt: new Date(lastSeenAt.getTime() - 30 * 86400_000) } } });
   if (!successful) return "FAILED";
-  return successful === sources.length && statusSynced ? "SUCCESS" : "PARTIAL";
+  return successful === attempted && statusSynced ? "SUCCESS" : "PARTIAL";
 }
 
 const collectionId = 1;

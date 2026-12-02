@@ -66,7 +66,7 @@ function unwrap(md: string): string {
   return w?.[1] ?? md;
 }
 
-function indeedJobUrl(href: string, base = "https://www.indeed.com") {
+export function indeedJobUrl(href: string, base = "https://www.indeed.com") {
   if (!URL.canParse(href, base)) return null;
   const url = new URL(href, base);
   if (url.protocol !== "https:" || !["www.indeed.com", "indeed.com", "br.indeed.com"].includes(url.hostname) ||
