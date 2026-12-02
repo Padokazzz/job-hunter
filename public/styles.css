@@ -648,3 +648,8 @@ thead th[data-sort] { cursor: pointer; }
 .public-jobs { max-width: 60rem; margin: 2rem auto; padding: 0 1rem; }
 .public-jobs > p, .public-jobs article { margin: 0.75rem 0; }
 .public-jobs details { margin-top: 0.5rem; }
+
+.status-processing {
+  color: var(--text);
+  border: 1px solid currentColor;
+}

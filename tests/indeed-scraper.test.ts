@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { collectIndeedScraper } from "../src/sources/indeed-scraper.js";
+import { IndeedPendingError } from "../src/sources/indeed-scraper.js";
 
 test("Indeed limita a descoberta por palavra-chave, baixa o snapshot e reconhece vagas encerradas", async (t) => {
   const paths: string[] = [];
@@ -40,4 +41,18 @@ test("Indeed retoma um snapshot salvo sem disparar nova busca", async (t) => {
   });
   await collectIndeedScraper("fixture-token", AbortSignal.timeout(5000), { snapshotId: "sd_saved" });
   assert.deepEqual(paths, ["/datasets/v3/progress/sd_saved", "/datasets/v3/snapshot/sd_saved"]);
+});
+
+test("Indeed salva o snapshot antes de sinalizar que a busca ainda está pendente", async (t) => {
+  const controller = new AbortController();
+  let saved: string | undefined;
+  t.mock.method(globalThis, "fetch", async (url: URL) => {
+    if (url.pathname.endsWith("/trigger")) return Response.json({ snapshot_id: "sd_pending" });
+    assert.equal(saved, "sd_pending");
+    controller.abort();
+    throw controller.signal.reason;
+  });
+  await assert.rejects(collectIndeedScraper("fixture-token", controller.signal, {
+    save: async (id) => { saved = id; },
+  }), IndeedPendingError);
 });

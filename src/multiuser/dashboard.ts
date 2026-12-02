@@ -388,7 +388,7 @@ export function dashboardRoutes(app: FastifyInstance) {
     const runs = await prisma.catalogRun.findMany({ take: 20, orderBy: { finishedAt: "desc" } });
     return configuredCatalogSources().map(({ id, name, enabled, note }) => {
       const source = { id, name, enabled, note };
-      const run = runs.find((item) => sourceResults(item.sources).some(({ id }) => id === source.id));
+      const run = runs.find((item) => sourceResults(item.sources).some(({ id, status }) => id === source.id && status !== "PENDING"));
       const results = run ? sourceResults(run.sources).filter(({ id }) => id === source.id) : [];
       const failed = results.filter(({ status }) => status === "ERROR").length;
       const status = !enabled ? "INACTIVE" : !results.length ? "IDLE" : !failed ? "OK" : failed < results.length ? "PARTIAL" : "ERROR";
